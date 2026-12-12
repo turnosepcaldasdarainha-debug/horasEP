@@ -1,0 +1,1092 @@
+/* Horas EP — Controlador Principal, Permissões (3 Níveis) e Interface (v1.0.0) */
+(function (global) {
+  'use strict';
+
+  const SESSION_KEY = 'horas_ep_session_v1';
+  const MONTH_NAMES = [
+    'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+    'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+  ];
+  const WEEKDAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+  const SHIFT_BADGE_STYLES = {
+    T0: { bg: '#7f1d1d', text: '#ffffff', border: '#991b1b' },
+    T1: { bg: '#0f766e', text: '#ffffff', border: '#115e59' },
+    T2: { bg: '#1d4ed8', text: '#ffffff', border: '#1e40af' },
+    T3: { bg: '#1e293b', text: '#facc15', border: '#334155' },
+    DIURNO: { bg: '#0284c7', text: '#ffffff', border: '#0369a1' },
+    F: { bg: '#22c55e', text: '#052e16', border: '#16a34a' },
+    FER: { bg: '#d97706', text: '#ffffff', border: '#b45309' },
+    FLT: { bg: '#991b1b', text: '#ffffff', border: '#7f1d1d' }
+  };
+
+  let turnosState = null;
+  let turnosReader = null;
+  let hoursState = HorasEPDriveSync.loadLocalHoursState();
+  let currentUser = null; // { id, email, name, scaleNum, srh, roleLevel: 1 | 2 | 3 }
+
+  const now = new Date();
+  let selectedYear = now.getFullYear();
+  let selectedMonth = now.getMonth();
+  let activeTab = 'summary'; // 'summary' | 'element' | 'graduados' | 'rules'
+  let selectedElementId = null;
+  let searchQuery = '';
+  let sortMode = 'scaleNum'; // 'scaleNum' | 'alpha' | 'extraDesc'
+  let saveTimer = null;
+
+  function showToast(msg) {
+    const el = document.getElementById('toastMessage');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.add('hidden'), 3400);
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function compareScaleNumbers(a, b) {
+    const rawA = String(a.scaleNum || '').trim();
+    const rawB = String(b.scaleNum || '').trim();
+    if (!rawA && !rawB) return 0;
+    if (!rawA) return 1;
+    if (!rawB) return -1;
+    const numA = Number(rawA);
+    const numB = Number(rawB);
+    if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) {
+      return numA - numB;
+    }
+    return rawA.localeCompare(rawB, 'pt', { numeric: true, sensitivity: 'base' });
+  }
+
+  function getOrderedElements() {
+    const list = Array.isArray(turnosState && turnosState.elements) ? [...turnosState.elements] : [];
+    return list.sort((a, b) => {
+      const cmp = compareScaleNumbers(a, b);
+      return cmp !== 0 ? cmp : String(a.name || '').localeCompare(String(b.name || ''), 'pt', { sensitivity: 'base' });
+    });
+  }
+
+  function getFirstAndLastName(fullName) {
+    return HorasEPTurnosReader.getFirstAndLastName(fullName);
+  }
+
+  function formatElementShortLabel(el) {
+    if (!el) return '';
+    const nr = el.scaleNum ? `[${el.scaleNum}] ` : '';
+    return `${nr}${getFirstAndLastName(el.name)}`;
+  }
+
+  /**
+   * Determina o Nível de Acesso na app Horas EP:
+   * - Nível 1: Administrador (level === 1 na Turnos EP) -> Acesso total (editar horas, gerir Graduados de Serviço, configurações Drive, exportações).
+   * - Nível 2: Graduado de Serviço (id incluído em hoursState.graduadosIds pelo Administrador) -> Pode alterar as horas de todos os elementos.
+   * - Nível 3: Elemento (restantes elementos / convidados) -> Apenas leitura.
+   */
+  function resolveUserRoleLevel(account, isGuestAccount) {
+    if (isGuestAccount) return 3;
+    if (Number(account.level) === 1) return 1;
+    const graduadosSet = new Set((hoursState.graduadosIds || []).map(Number));
+    if (graduadosSet.has(Number(account.id))) return 2;
+    return 3;
+  }
+
+  function isAdminLevel1() {
+    return Boolean(currentUser && currentUser.roleLevel === 1);
+  }
+
+  function canEditElementHours() {
+    return Boolean(currentUser && (currentUser.roleLevel === 1 || currentUser.roleLevel === 2));
+  }
+
+  function getRoleBadgeHTML(roleLevel) {
+    if (roleLevel === 1) {
+      return '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-400/50">Nível 1 • Administrador</span>';
+    }
+    if (roleLevel === 2) {
+      return '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-500/20 text-sky-300 border border-sky-400/50">Nível 2 • Graduado de Serviço</span>';
+    }
+    return '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-700 text-slate-200 border border-slate-600">Nível 3 • Elemento (Leitura)</span>';
+  }
+
+  function saveSession(sessionObj) {
+    currentUser = sessionObj;
+    try {
+      if (sessionObj) localStorage.setItem(SESSION_KEY, JSON.stringify(sessionObj));
+      else localStorage.removeItem(SESSION_KEY);
+    } catch (e) {}
+  }
+
+  function restoreSavedSession() {
+    try {
+      const raw = localStorage.getItem(SESSION_KEY);
+      if (!raw || !turnosState) return false;
+      const s = JSON.parse(raw);
+      if (!s || !s.email) return false;
+      const emailLower = String(s.email).trim().toLowerCase();
+
+      const el = (turnosState.elements || []).find(
+        (e) => String(e.email || '').trim().toLowerCase() === emailLower
+      );
+      if (el) {
+        if (String(el.password || '').trim() && s.password !== String(el.password)) return false;
+        const roleLevel = resolveUserRoleLevel(el, false);
+        saveSession({
+          id: Number(el.id),
+          email: String(el.email).trim(),
+          password: String(el.password || ''),
+          name: el.name,
+          scaleNum: el.scaleNum || '',
+          srh: el.srh || '',
+          roleLevel,
+          isGuest: false
+        });
+        return true;
+      }
+
+      const g = (turnosState.guests || []).find(
+        (item) => String(item.email || '').trim().toLowerCase() === emailLower
+      );
+      if (g) {
+        if (String(g.password || '').trim() && s.password !== String(g.password)) return false;
+        saveSession({
+          id: Number(g.id),
+          email: String(g.email).trim(),
+          password: String(g.password || ''),
+          name: g.name,
+          scaleNum: '',
+          srh: '',
+          roleLevel: 3,
+          isGuest: true
+        });
+        return true;
+      }
+      return false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function persistHoursStateAndSync(immediate = false) {
+    hoursState._updatedAt = Date.now();
+    HorasEPDriveSync.saveLocalHoursState(hoursState);
+    clearTimeout(saveTimer);
+    const delay = immediate ? 50 : 900;
+    saveTimer = setTimeout(async () => {
+      const res = await HorasEPDriveSync.pushHoursToDrive(hoursState);
+      updateSyncStatusIndicator(res.remoteSaved ? 'synced' : 'local_only');
+    }, delay);
+  }
+
+  function updateSyncStatusIndicator(state) {
+    const el = document.getElementById('syncStatusBadge');
+    if (!el) return;
+    if (state === 'syncing') {
+      el.textContent = '⏳ A sincronizar...';
+      el.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/40';
+    } else if (state === 'synced') {
+      el.textContent = '☁️ Drive OK';
+      el.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40';
+    } else if (state === 'local_only') {
+      el.textContent = '💾 Guardado local';
+      el.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40';
+    } else {
+      el.textContent = '⚠️ Offline';
+      el.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/40';
+    }
+  }
+
+  async function syncAllFromDrive(showFeedback = false) {
+    updateSyncStatusIndicator('syncing');
+    try {
+      const { turnosState: fetchedTurnos, remoteHours } = await HorasEPDriveSync.fetchTurnosAndHoursFromDrive();
+      if (fetchedTurnos) {
+        turnosState = fetchedTurnos;
+        turnosReader = HorasEPTurnosReader.createTurnosReader(turnosState);
+      }
+      if (remoteHours && Number(remoteHours._updatedAt || 0) >= Number(hoursState._updatedAt || 0)) {
+        hoursState = {
+          overrides: remoteHours.overrides || {},
+          graduadosIds: remoteHours.graduadosIds || [],
+          _updatedAt: remoteHours._updatedAt || 0
+        };
+        HorasEPDriveSync.saveLocalHoursState(hoursState);
+      }
+      if (currentUser && !currentUser.isGuest && turnosState) {
+        const me = (turnosState.elements || []).find((e) => Number(e.id) === Number(currentUser.id));
+        if (me) {
+          currentUser.roleLevel = resolveUserRoleLevel(me, false);
+        }
+      }
+      updateSyncStatusIndicator('synced');
+      if (showFeedback) showToast('✅ Escalas, trocas e horas atualizadas do Drive!');
+      return true;
+    } catch (err) {
+      const cached = HorasEPDriveSync.loadCachedTurnosState();
+      if (cached && !turnosState) {
+        turnosState = cached;
+        turnosReader = HorasEPTurnosReader.createTurnosReader(turnosState);
+      }
+      updateSyncStatusIndicator('offline');
+      if (showFeedback) showToast(`⚠️ Aviso Drive: ${err.message || err}`);
+      return Boolean(turnosState);
+    }
+  }
+
+  function applyRoleUI() {
+    if (!currentUser) return;
+    const isAdmin = isAdminLevel1();
+
+    const userNameEl = document.getElementById('headerUserName');
+    const userRoleEl = document.getElementById('headerUserRole');
+    if (userNameEl) userNameEl.textContent = getFirstAndLastName(currentUser.name);
+    if (userRoleEl) userRoleEl.innerHTML = getRoleBadgeHTML(currentUser.roleLevel);
+
+    // Separador "Graduados (Nível 2)" e botão "Config. Drive" exclusivos para Nível 1 (Administrador)
+    document.getElementById('tabBtnGraduados')?.classList.toggle('hidden', !isAdmin);
+    document.getElementById('btnOpenScriptCfg')?.classList.toggle('hidden', !isAdmin);
+
+    if (!isAdmin && activeTab === 'graduados') {
+      activeTab = 'summary';
+    }
+
+    const ordered = getOrderedElements();
+    if (!selectedElementId || !ordered.some((e) => Number(e.id) === Number(selectedElementId))) {
+      const ownMatch = ordered.find((e) => Number(e.id) === Number(currentUser.id));
+      selectedElementId = ownMatch ? Number(ownMatch.id) : (ordered[0] ? Number(ordered[0].id) : null);
+    }
+  }
+
+  function renderTabsHeader() {
+    const tabs = [
+      { id: 'summary', btnId: 'tabBtnSummary' },
+      { id: 'element', btnId: 'tabBtnElement' },
+      { id: 'graduados', btnId: 'tabBtnGraduados' },
+      { id: 'rules', btnId: 'tabBtnRules' }
+    ];
+    tabs.forEach((t) => {
+      const b = document.getElementById(t.btnId);
+      if (!b) return;
+      if (activeTab === t.id) {
+        b.className = 'px-3 py-1.5 rounded-xl text-xs font-extrabold bg-sky-600 text-white shadow transition whitespace-nowrap';
+      } else {
+        b.className = 'px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 transition whitespace-nowrap';
+      }
+    });
+
+    document.getElementById('viewSummaryContainer')?.classList.toggle('hidden', activeTab !== 'summary');
+    document.getElementById('viewElementContainer')?.classList.toggle('hidden', activeTab !== 'element');
+    document.getElementById('viewGraduadosContainer')?.classList.toggle('hidden', activeTab !== 'graduados');
+    document.getElementById('viewRulesContainer')?.classList.toggle('hidden', activeTab !== 'rules');
+  }
+
+  function renderMonthYearSelectors() {
+    const monthSel = document.getElementById('selectMonth');
+    const yearSel = document.getElementById('selectYear');
+    if (monthSel && monthSel.options.length === 0) {
+      monthSel.innerHTML = MONTH_NAMES.map((m, idx) => `<option value="${idx}">${m}</option>`).join('');
+    }
+    if (monthSel) monthSel.value = String(selectedMonth);
+
+    if (yearSel && yearSel.options.length === 0) {
+      const curY = new Date().getFullYear();
+      let opts = '';
+      for (let y = curY - 1; y <= curY + 3; y++) {
+        opts += `<option value="${y}">${y}</option>`;
+      }
+      yearSel.innerHTML = opts;
+    }
+    if (yearSel) yearSel.value = String(selectedYear);
+  }
+
+  /* ==================== VISTA 1: RESUMO MENSAL GERAL ==================== */
+
+  function renderSummaryView() {
+    const container = document.getElementById('viewSummaryContainer');
+    if (!container || !turnosReader) return;
+
+    const ordered = getOrderedElements();
+    const q = searchQuery.trim().toLowerCase();
+
+    let rowsData = ordered.map((el) => {
+      const mSum = HorasEPHoursEngine.computeMonthSummaryForElement(
+        turnosReader,
+        el.id,
+        selectedYear,
+        selectedMonth,
+        hoursState.overrides
+      );
+      return { el, mSum };
+    });
+
+    if (q) {
+      rowsData = rowsData.filter(({ el }) => {
+        const hay = `${el.scaleNum || ''} ${el.srh || ''} ${el.name || ''} ${el.scaleName || ''} ${el.category || ''}`.toLowerCase();
+        return hay.includes(q);
+      });
+    }
+
+    if (sortMode === 'alpha') {
+      rowsData.sort((a, b) => String(a.el.name || '').localeCompare(String(b.el.name || ''), 'pt', { sensitivity: 'base' }));
+    } else if (sortMode === 'extraDesc') {
+      rowsData.sort((a, b) => b.mSum.totalExtraMinutes - a.mSum.totalExtraMinutes || compareScaleNumbers(a.el, b.el));
+    }
+
+    let grandDays = 0;
+    let grandBaseMin = 0;
+    let grandExtraMin = 0;
+    let grandTotalMin = 0;
+
+    rowsData.forEach(({ mSum }) => {
+      grandDays += mSum.workedDaysCount;
+      grandBaseMin += mSum.totalBaseMinutes;
+      grandExtraMin += mSum.totalExtraMinutes;
+      grandTotalMin += mSum.totalAllMinutes;
+    });
+
+    const formatHHMM = HorasEPHoursEngine.formatMinutesAsHHMM;
+    const canEdit = canEditElementHours();
+
+    const tableRowsHtml = rowsData.length === 0
+      ? `<tr><td colspan="8" class="py-8 text-center text-xs text-slate-400">Nenhum elemento encontrado para "${escapeHtml(searchQuery)}".</td></tr>`
+      : rowsData.map(({ el, mSum }) => {
+          const isMe = currentUser && Number(el.id) === Number(currentUser.id);
+          const isGrad = (hoursState.graduadosIds || []).map(Number).includes(Number(el.id));
+          return `
+            <tr data-el-id="${el.id}" class="summary-el-row cursor-pointer border-b border-slate-800/80 hover:bg-slate-800/75 transition ${isMe ? 'bg-sky-950/25' : ''}">
+              <td class="px-3 py-2.5 text-xs font-extrabold text-sky-400 whitespace-nowrap">${escapeHtml(el.scaleNum || '—')}</td>
+              <td class="px-3 py-2.5 text-xs text-slate-300 whitespace-nowrap">${escapeHtml(el.srh || '—')}</td>
+              <td class="px-3 py-2.5 text-xs font-bold text-white">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span>${escapeHtml(el.name)}</span>
+                  ${isMe ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40 font-bold">Eu</span>' : ''}
+                  ${isGrad ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/40 font-bold">Graduado</span>' : ''}
+                </div>
+                <div class="text-[10px] text-slate-400 font-normal">${escapeHtml(el.category || '')}</div>
+              </td>
+              <td class="px-3 py-2.5 text-xs text-center font-semibold text-slate-200">${mSum.workedDaysCount}</td>
+              <td class="px-3 py-2.5 text-xs text-right font-mono text-slate-200">${formatHHMM(mSum.totalBaseMinutes)}</td>
+              <td class="px-3 py-2.5 text-xs text-right font-mono font-extrabold ${mSum.totalExtraMinutes > 0 ? 'text-amber-300' : 'text-slate-400'}">${formatHHMM(mSum.totalExtraMinutes)}</td>
+              <td class="px-3 py-2.5 text-xs text-right font-mono font-extrabold text-emerald-300">${formatHHMM(mSum.totalAllMinutes)}</td>
+              <td class="px-3 py-2.5 text-right whitespace-nowrap">
+                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${canEdit ? 'bg-sky-600/25 text-sky-200 border border-sky-500/40' : 'bg-slate-800 text-slate-300 border border-slate-700'}">
+                  ${canEdit ? '✏️ Ver / Editar' : '👁️ Consultar'}
+                </span>
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+    container.innerHTML = `
+      <!-- KPIs do Mês -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Elementos</div>
+          <div class="text-lg sm:text-xl font-extrabold text-white mt-0.5">${rowsData.length}</div>
+          <div class="text-[10px] text-slate-400">${MONTH_NAMES[selectedMonth]} ${selectedYear}</div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Horas Base</div>
+          <div class="text-lg sm:text-xl font-extrabold font-mono text-slate-100 mt-0.5">${formatHHMM(grandBaseMin)}</div>
+          <div class="text-[10px] text-slate-400">${grandDays} turnos de serviço</div>
+        </div>
+        <div class="bg-slate-900 border border-amber-500/35 rounded-2xl p-3">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-amber-300">Total Horas Extras</div>
+          <div class="text-lg sm:text-xl font-extrabold font-mono text-amber-300 mt-0.5">${formatHHMM(grandExtraMin)}</div>
+          <div class="text-[10px] text-amber-200/75">Inclui +1h refeição T0/T3</div>
+        </div>
+        <div class="bg-slate-900 border border-emerald-500/35 rounded-2xl p-3">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-300">Total Geral Acumulado</div>
+          <div class="text-lg sm:text-xl font-extrabold font-mono text-emerald-300 mt-0.5">${formatHHMM(grandTotalMin)}</div>
+          <div class="text-[10px] text-emerald-200/75">Base + Extraordinárias</div>
+        </div>
+      </div>
+
+      <!-- Barra de Pesquisa, Ordenação e Exportação -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 mb-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+        <div class="flex flex-1 items-center gap-2 min-w-0">
+          <input id="summarySearchInput" type="text" value="${escapeHtml(searchQuery)}" placeholder="🔎 Procurar por Nome, Nº Escala ou SRH..."
+            class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500" />
+          <select id="summarySortSelect" class="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-200 focus:outline-none focus:border-sky-500 shrink-0">
+            <option value="scaleNum" ${sortMode === 'scaleNum' ? 'selected' : ''}>Nº Escala</option>
+            <option value="alpha" ${sortMode === 'alpha' ? 'selected' : ''}>Nome (A–Z)</option>
+            <option value="extraDesc" ${sortMode === 'extraDesc' ? 'selected' : ''}>Mais H. Extras</option>
+          </select>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="btnExportExcelMonth" type="button" class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
+            <span>📊</span><span>Excel (.xlsx)</span>
+          </button>
+          <button id="btnExportPdfSummary" type="button" class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
+            <span>📄</span><span>PDF Geral</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Tabela de Elementos -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-950/90 border-b border-slate-800 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                <th class="px-3 py-2.5">Esc.</th>
+                <th class="px-3 py-2.5">SRH</th>
+                <th class="px-3 py-2.5">Elemento</th>
+                <th class="px-3 py-2.5 text-center">Dias</th>
+                <th class="px-3 py-2.5 text-right">H. Base</th>
+                <th class="px-3 py-2.5 text-right text-amber-300">H. Extras</th>
+                <th class="px-3 py-2.5 text-right text-emerald-300">Total</th>
+                <th class="px-3 py-2.5 text-right">Ficha</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${tableRowsHtml}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('summarySearchInput')?.addEventListener('input', (e) => {
+      searchQuery = e.target.value;
+      renderSummaryView();
+      const inp = document.getElementById('summarySearchInput');
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    });
+
+    document.getElementById('summarySortSelect')?.addEventListener('change', (e) => {
+      sortMode = e.target.value;
+      renderSummaryView();
+    });
+
+    document.getElementById('btnExportExcelMonth')?.addEventListener('click', () => {
+      HorasEPExports.exportAllElementsMonthExcel(
+        getOrderedElements(),
+        turnosReader,
+        selectedYear,
+        selectedMonth,
+        hoursState.overrides
+      );
+    });
+
+    document.getElementById('btnExportPdfSummary')?.addEventListener('click', () => {
+      HorasEPExports.exportAllElementsSummaryPDF(
+        getOrderedElements(),
+        turnosReader,
+        selectedYear,
+        selectedMonth,
+        hoursState.overrides
+      );
+    });
+
+    container.querySelectorAll('.summary-el-row').forEach((tr) => {
+      tr.addEventListener('click', () => {
+        selectedElementId = Number(tr.dataset.elId);
+        activeTab = 'element';
+        renderTabsHeader();
+        renderElementDetailView();
+      });
+    });
+  }
+
+  /* ==================== VISTA 2: FICHA DIÁRIA DO ELEMENTO ==================== */
+
+  function renderElementDetailView() {
+    const container = document.getElementById('viewElementContainer');
+    if (!container || !turnosReader) return;
+
+    const ordered = getOrderedElements();
+    if (ordered.length === 0) {
+      container.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-400">Sem elementos registados na Turnos EP.</div>`;
+      return;
+    }
+
+    const el = ordered.find((e) => Number(e.id) === Number(selectedElementId)) || ordered[0];
+    selectedElementId = Number(el.id);
+
+    const mSum = HorasEPHoursEngine.computeMonthSummaryForElement(
+      turnosReader,
+      el.id,
+      selectedYear,
+      selectedMonth,
+      hoursState.overrides
+    );
+    const formatHHMM = HorasEPHoursEngine.formatMinutesAsHHMM;
+    const canEdit = canEditElementHours();
+
+    const elOptionsHtml = ordered.map((item) =>
+      `<option value="${item.id}" ${Number(item.id) === Number(el.id) ? 'selected' : ''}>${escapeHtml(formatElementShortLabel(item))}${item.srh ? ` (SRH ${item.srh})` : ''}</option>`
+    ).join('');
+
+    const daysCardsHtml = mSum.days.map((dObj, idx) => {
+      const dayNum = idx + 1;
+      const dt = new Date(selectedYear, selectedMonth, dayNum, 12, 0, 0);
+      const dow = dt.getDay();
+      const wdShort = WEEKDAY_SHORT[dow];
+      const isWeekend = dow === 0 || dow === 6;
+      const holidayName = turnosReader.getHolidayName(dObj.dateISO);
+
+      const ovKey = `${dObj.dateISO}|${el.id}`;
+      const dayOv = hoursState.overrides[ovKey] || {};
+
+      if (!dObj.isWorkDay) {
+        const badgeStyle = SHIFT_BADGE_STYLES[dObj.statusCode] || { bg: '#1e293b', text: '#94a3b8', border: '#334155' };
+        return `
+          <div class="bg-slate-900/60 border border-slate-800/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-6 text-center font-extrabold ${holidayName ? 'text-rose-400' : (isWeekend ? 'text-amber-400' : 'text-slate-300')}">${String(dayNum).padStart(2, '0')}</span>
+              <span class="w-8 text-[11px] font-semibold ${holidayName ? 'text-rose-300' : (isWeekend ? 'text-amber-300/90' : 'text-slate-400')}">${wdShort}</span>
+              <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-extrabold"
+                style="background-color:${badgeStyle.bg};color:${badgeStyle.text};border:1px solid ${badgeStyle.border};">
+                ${escapeHtml(dObj.statusLabel)}
+              </span>
+              ${holidayName ? `<span class="text-[10px] text-rose-300 truncate">• ${escapeHtml(holidayName)}</span>` : ''}
+            </div>
+            <span class="text-[11px] text-slate-500 font-mono">0:00</span>
+          </div>
+        `;
+      }
+
+      const blocksHtml = dObj.blocks.map((blk) => {
+        const bStyle = SHIFT_BADGE_STYLES[blk.code] || SHIFT_BADGE_STYLES.T1;
+        const ovBlk = dayOv[blk.blockKey] || {};
+        const isDiurno = blk.code === 'DIURNO';
+        const hasMealOption = blk.code === 'T0' || blk.code === 'T3';
+
+        return `
+          <div class="bg-slate-950/90 border ${blk.isEdited ? 'border-amber-400/60' : 'border-slate-800'} rounded-xl p-2.5 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-extrabold"
+                  style="background-color:${bStyle.bg};color:${bStyle.text};border:1px solid ${bStyle.border};">
+                  ${blk.code === 'DIURNO' ? 'Dia' : blk.code}
+                </span>
+                <span class="text-[11px] font-semibold text-slate-300">${escapeHtml(blk.label)}</span>
+                ${blk.swapped ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-bold">↻ Troca${blk.ownerEl ? ` (${escapeHtml(getFirstAndLastName(blk.ownerEl.name))})` : ''}</span>` : ''}
+                ${blk.isEdited ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40 font-bold">✏️ Editado</span>` : ''}
+              </div>
+              <div class="text-[11px] font-mono">
+                <span class="text-slate-400">Base:</span> <strong class="text-slate-200">${formatHHMM(blk.baseMinutes)}</strong>
+                <span class="text-slate-600 mx-1">|</span>
+                <span class="text-amber-300">Extra:</span> <strong class="text-amber-300">${formatHHMM(blk.extraMinutes)}</strong>
+              </div>
+            </div>
+
+            ${isDiurno ? `
+              <div class="flex items-center justify-between gap-2 bg-slate-900/90 border border-sky-500/30 rounded-lg px-2.5 py-1.5">
+                <span class="text-[11px] font-semibold text-sky-300">Modalidade Diurno:</span>
+                <select data-date="${dObj.dateISO}" data-block="${blk.blockKey}" ${!canEdit ? 'disabled' : ''}
+                  class="inp-diurno-mode bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs font-bold text-white disabled:opacity-70">
+                  <option value="08-16" ${blk.diurnoMode === '08-16' ? 'selected' : ''}>08-16 (0h15m extra)</option>
+                  <option value="08-18" ${blk.diurnoMode === '08-18' ? 'selected' : ''}>08-18 (2h15m extra)</option>
+                  <option value="08-19" ${blk.diurnoMode === '08-19' ? 'selected' : ''}>08-19 (3h15m extra)</option>
+                </select>
+              </div>
+            ` : ''}
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+              <div>
+                <label class="block text-[10px] font-semibold text-slate-400 mb-0.5">Entrada (def. ${blk.defaultStart})</label>
+                <input type="time" data-date="${dObj.dateISO}" data-block="${blk.blockKey}" value="${escapeHtml(blk.startStr)}" ${!canEdit ? 'disabled' : ''}
+                  class="inp-time-start w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-white disabled:opacity-75" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-semibold text-slate-400 mb-0.5">Saída (def. ${blk.defaultEnd})</label>
+                <input type="time" data-date="${dObj.dateISO}" data-block="${blk.blockKey}" value="${escapeHtml(blk.endStr)}" ${!canEdit ? 'disabled' : ''}
+                  class="inp-time-end w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-white disabled:opacity-75" />
+              </div>
+
+              ${hasMealOption ? `
+                <label class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer select-none">
+                  <input type="checkbox" data-date="${dObj.dateISO}" data-block="${blk.blockKey}" ${!ovBlk.disableMealBonus ? 'checked' : ''} ${!canEdit ? 'disabled' : ''}
+                    class="chk-meal-bonus w-3.5 h-3.5 rounded accent-amber-400" />
+                  <span class="text-[10px] font-bold text-amber-200 leading-tight">+1h Refeição</span>
+                </label>
+              ` : `
+                <div class="text-[10px] text-slate-400 bg-slate-900/60 border border-slate-800 rounded-lg px-2 py-1.5">
+                  Antes: <strong class="text-slate-200">${formatHHMM(blk.extraBeforeMin)}</strong> • Após: <strong class="text-slate-200">${formatHHMM(blk.extraAfterMin)}</strong>
+                </div>
+              `}
+
+              <div class="flex items-center justify-end gap-1.5">
+                ${canEdit && blk.isEdited ? `
+                  <button type="button" data-date="${dObj.dateISO}" data-block="${blk.blockKey}"
+                    class="btn-reset-block px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] font-bold text-slate-200">
+                    ↺ Repor
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="bg-slate-900 border ${dObj.hasCustomEdit ? 'border-amber-500/50' : 'border-slate-800'} rounded-2xl p-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="w-7 h-7 rounded-lg bg-slate-800 flex items-center justify-center text-xs font-extrabold ${holidayName ? 'text-rose-400' : (isWeekend ? 'text-amber-400' : 'text-white')}">
+                ${String(dayNum).padStart(2, '0')}
+              </span>
+              <div>
+                <div class="text-xs font-extrabold text-white flex items-center gap-1.5">
+                  <span>${wdShort}, ${String(dayNum).padStart(2, '0')}/${String(selectedMonth + 1).padStart(2, '0')}/${selectedYear}</span>
+                  ${dObj.isT1PlusT3 ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 border border-purple-400/40 font-bold">Serviço Contínuo T1+T3 (1h15m)</span>' : ''}
+                  ${holidayName ? `<span class="text-[10px] text-rose-300 font-semibold">• ${escapeHtml(holidayName)}</span>` : ''}
+                </div>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 text-xs font-mono">
+              <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-200">Base: <strong>${formatHHMM(dObj.dayBaseMinutes)}</strong></span>
+              <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40">Extra: <strong>${formatHHMM(dObj.dayExtraMinutes)}</strong></span>
+              <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">Total: <strong>${formatHHMM(dObj.dayTotalMinutes)}</strong></span>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            ${blocksHtml}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    container.innerHTML = `
+      <!-- Cabeçalho de Seleção do Elemento e Totais Mensais -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 mb-3 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div class="flex items-center gap-2 flex-1 min-w-0">
+            <button id="btnBackToSummary" type="button" class="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 shrink-0">
+              ← Lista
+            </button>
+            <select id="detailElementSelect" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-extrabold text-white focus:outline-none focus:border-sky-500">
+              ${elOptionsHtml}
+            </select>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button id="btnExportSinglePdf" type="button" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow transition flex items-center gap-1.5">
+              <span>📄</span><span>PDF Ficha Individual</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] text-slate-400 font-bold uppercase">Dias de Serviço</div>
+            <div class="text-base font-extrabold text-white mt-0.5">${mSum.workedDaysCount} dias</div>
+          </div>
+          <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5">
+            <div class="text-[10px] text-slate-400 font-bold uppercase">Horas Base</div>
+            <div class="text-base font-extrabold font-mono text-slate-100 mt-0.5">${formatHHMM(mSum.totalBaseMinutes)}</div>
+          </div>
+          <div class="bg-slate-950/90 border border-amber-500/40 rounded-xl p-2.5">
+            <div class="text-[10px] text-amber-300 font-bold uppercase">Horas Extras</div>
+            <div class="text-base font-extrabold font-mono text-amber-300 mt-0.5">${formatHHMM(mSum.totalExtraMinutes)}</div>
+          </div>
+          <div class="bg-slate-950/90 border border-emerald-500/40 rounded-xl p-2.5">
+            <div class="text-[10px] text-emerald-300 font-bold uppercase">Total Horas Mês</div>
+            <div class="text-base font-extrabold font-mono text-emerald-300 mt-0.5">${formatHHMM(mSum.totalAllMinutes)}</div>
+          </div>
+        </div>
+
+        ${!canEdit ? `
+          <div class="text-[11px] text-slate-300 bg-slate-800/70 border border-slate-700 rounded-xl px-3 py-2">
+            👁️ <strong>Modo de Leitura (Nível 3):</strong> Apenas o Administrador (Nível 1) e os Graduados de Serviço (Nível 2) podem alterar horários.
+          </div>
+        ` : ''}
+      </div>
+
+      <!-- Lista Diária (Dias 01 a 31) -->
+      <div class="space-y-2">
+        ${daysCardsHtml}
+      </div>
+    `;
+
+    document.getElementById('btnBackToSummary')?.addEventListener('click', () => {
+      activeTab = 'summary';
+      renderTabsHeader();
+      renderSummaryView();
+    });
+
+    document.getElementById('detailElementSelect')?.addEventListener('change', (e) => {
+      selectedElementId = Number(e.target.value);
+      renderElementDetailView();
+    });
+
+    document.getElementById('btnExportSinglePdf')?.addEventListener('click', () => {
+      const freshSum = HorasEPHoursEngine.computeMonthSummaryForElement(
+        turnosReader,
+        el.id,
+        selectedYear,
+        selectedMonth,
+        hoursState.overrides
+      );
+      HorasEPExports.exportSingleElementMonthPDF(el, freshSum);
+    });
+
+    if (canEdit) {
+      const ensureBlockOverride = (dateISO, blockKey) => {
+        const ovKey = `${dateISO}|${el.id}`;
+        if (!hoursState.overrides[ovKey]) hoursState.overrides[ovKey] = {};
+        if (!hoursState.overrides[ovKey][blockKey]) hoursState.overrides[ovKey][blockKey] = {};
+        return hoursState.overrides[ovKey][blockKey];
+      };
+
+      container.querySelectorAll('.inp-time-start').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          const ov = ensureBlockOverride(inp.dataset.date, inp.dataset.block);
+          ov.customStart = inp.value;
+          persistHoursStateAndSync(false);
+          renderElementDetailView();
+        });
+      });
+
+      container.querySelectorAll('.inp-time-end').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          const ov = ensureBlockOverride(inp.dataset.date, inp.dataset.block);
+          ov.customEnd = inp.value;
+          persistHoursStateAndSync(false);
+          renderElementDetailView();
+        });
+      });
+
+      container.querySelectorAll('.inp-diurno-mode').forEach((sel) => {
+        sel.addEventListener('change', () => {
+          const ov = ensureBlockOverride(sel.dataset.date, sel.dataset.block);
+          ov.diurnoMode = sel.value;
+          // Ao mudar modalidade do Diurno, limpa customStart/customEnd anteriores para assumir os novos defeitos (07:45-16:00 / 18:00 / 19:00)
+          delete ov.customStart;
+          delete ov.customEnd;
+          persistHoursStateAndSync(false);
+          renderElementDetailView();
+        });
+      });
+
+      container.querySelectorAll('.chk-meal-bonus').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          const ov = ensureBlockOverride(chk.dataset.date, chk.dataset.block);
+          ov.disableMealBonus = !chk.checked;
+          persistHoursStateAndSync(false);
+          renderElementDetailView();
+        });
+      });
+
+      container.querySelectorAll('.btn-reset-block').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const ovKey = `${btn.dataset.date}|${el.id}`;
+          if (hoursState.overrides[ovKey]) {
+            delete hoursState.overrides[ovKey][btn.dataset.block];
+            if (Object.keys(hoursState.overrides[ovKey]).length === 0) {
+              delete hoursState.overrides[ovKey];
+            }
+          }
+          persistHoursStateAndSync(false);
+          renderElementDetailView();
+          showToast('Horário padrão reposto.');
+        });
+      });
+    }
+  }
+
+  /* ==================== VISTA 3: GESTÃO DE GRADUADOS DE SERVIÇO (NÍVEL 1 ADMIN) ==================== */
+
+  function renderGraduadosView() {
+    const container = document.getElementById('viewGraduadosContainer');
+    if (!container || !isAdminLevel1()) return;
+
+    const ordered = getOrderedElements().filter((e) => Number(e.level) !== 1);
+    const gradSet = new Set((hoursState.graduadosIds || []).map(Number));
+
+    const listHtml = ordered.map((el) => {
+      const isGrad = gradSet.has(Number(el.id));
+      return `
+        <label class="flex items-center justify-between gap-3 p-3 rounded-xl border cursor-pointer transition ${isGrad ? 'bg-sky-950/40 border-sky-500/60' : 'bg-slate-900 border-slate-800 hover:bg-slate-800/70'}">
+          <div class="min-w-0">
+            <div class="text-xs sm:text-sm font-bold text-white truncate">${escapeHtml(formatElementShortLabel(el))}</div>
+            <div class="text-[11px] text-slate-400">
+              ${escapeHtml(el.category || 'Guarda')} • SRH: ${escapeHtml(el.srh || '—')} • ${escapeHtml(el.email || 'Sem email')}
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${isGrad ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40' : 'bg-slate-800 text-slate-400'}">
+              ${isGrad ? 'Nível 2 (Graduado)' : 'Nível 3 (Leitura)'}
+            </span>
+            <input type="checkbox" data-el-id="${el.id}" ${isGrad ? 'checked' : ''}
+              class="chk-graduado-role w-4 h-4 rounded accent-sky-500 cursor-pointer" />
+          </div>
+        </label>
+      `;
+    }).join('');
+
+    container.innerHTML = `
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div>
+          <h3 class="text-sm sm:text-base font-extrabold text-white">Permissões — Graduados de Serviço (Nível 2)</h3>
+          <p class="text-xs text-slate-400 mt-0.5">
+            Selecione os elementos que desempenham funções de <strong>Graduado de Serviço</strong>. Estes utilizadores terão acesso de <strong>Nível 2</strong> para editar as horas e horas extras de todos os elementos. Os restantes têm acesso de <strong>Nível 3 (apenas leitura)</strong>.
+          </p>
+        </div>
+        <div class="space-y-2">
+          ${listHtml || '<p class="text-xs text-slate-400">Sem elementos disponíveis.</p>'}
+        </div>
+      </div>
+    `;
+
+    container.querySelectorAll('.chk-graduado-role').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const idNum = Number(chk.dataset.elId);
+        const set = new Set((hoursState.graduadosIds || []).map(Number));
+        if (chk.checked) set.add(idNum);
+        else set.delete(idNum);
+        hoursState.graduadosIds = Array.from(set);
+        persistHoursStateAndSync(true);
+        renderGraduadosView();
+        showToast(chk.checked ? 'Elemento promovido a Nível 2 (Graduado de Serviço).' : 'Elemento definido como Nível 3 (Leitura).');
+      });
+    });
+  }
+
+  /* ==================== VISTA 4: TABELA DE REGRAS ==================== */
+
+  function renderRulesView() {
+    const container = document.getElementById('viewRulesContainer');
+    if (!container) return;
+
+    container.innerHTML = `
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4 text-xs sm:text-sm">
+        <div>
+          <h3 class="text-base font-extrabold text-white">Regras de Contabilização de Horas — Horas EP</h3>
+          <p class="text-xs text-slate-400 mt-0.5">Aplicadas automaticamente com base nas escalas e trocas autorizadas da Turnos EP.</p>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-950 border-b border-slate-800 text-slate-300">
+                <th class="p-2.5">Turno / Modalidade</th>
+                <th class="p-2.5">Base Normal</th>
+                <th class="p-2.5">Defeito Entrada/Saída</th>
+                <th class="p-2.5">Bónus Refeição</th>
+                <th class="p-2.5 text-amber-300">Extra por Defeito</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800">
+              <tr>
+                <td class="p-2.5 font-extrabold text-white">T0 (00-08)</td>
+                <td class="p-2.5 font-mono">00:00 – 08:00 (8h)</td>
+                <td class="p-2.5 font-mono">23:45 – 08:00 (0h15m)</td>
+                <td class="p-2.5 text-amber-300 font-bold">+1h00 (sem saída refeição)</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">1h15m</td>
+              </tr>
+              <tr>
+                <td class="p-2.5 font-extrabold text-white">T1 (08-16)</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (8h)</td>
+                <td class="p-2.5 font-mono">07:45 – 16:00 (0h15m)</td>
+                <td class="p-2.5 text-slate-400">—</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">0h15m</td>
+              </tr>
+              <tr>
+                <td class="p-2.5 font-extrabold text-white">T2 (08-19)</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (8h)</td>
+                <td class="p-2.5 font-mono">07:45 – 19:00 (0h15m + 3h00)</td>
+                <td class="p-2.5 text-slate-400">—</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">3h15m</td>
+              </tr>
+              <tr>
+                <td class="p-2.5 font-extrabold text-white">T3 (16-00)</td>
+                <td class="p-2.5 font-mono">16:00 – 00:00 (8h)</td>
+                <td class="p-2.5 font-mono">15:45 – 00:00 (0h15m)</td>
+                <td class="p-2.5 text-amber-300 font-bold">+1h00 (sem saída refeição)</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">1h15m</td>
+              </tr>
+              <tr class="bg-purple-950/20">
+                <td class="p-2.5 font-extrabold text-purple-200">T1 + T3 (Mesmo Dia)</td>
+                <td class="p-2.5 font-mono">8h + 8h (16h)</td>
+                <td class="p-2.5 font-mono">T1: 07:45–16:00 | T3: 16:00–00:00</td>
+                <td class="p-2.5 text-amber-300 font-bold">+1h00 no T3 (sem 15m dup.)</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">1h15m</td>
+              </tr>
+              <tr>
+                <td class="p-2.5 font-extrabold text-sky-300">Diurno (08-16)</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (8h)</td>
+                <td class="p-2.5 font-mono">07:45 – 16:00 (0h15m)</td>
+                <td class="p-2.5 text-slate-400">—</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">0h15m</td>
+              </tr>
+              <tr>
+                <td class="p-2.5 font-extrabold text-sky-300">Diurno (08-18)</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (8h)</td>
+                <td class="p-2.5 font-mono">07:45 – 18:00 (0h15m + 2h00)</td>
+                <td class="p-2.5 text-slate-400">—</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">2h15m</td>
+              </tr>
+              <tr>
+                <td class="p-2.5 font-extrabold text-sky-300">Diurno (08-19)</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (8h)</td>
+                <td class="p-2.5 font-mono">07:45 – 19:00 (0h15m + 3h00)</td>
+                <td class="p-2.5 text-slate-400">—</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">3h15m</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-1 text-xs text-slate-300">
+          <div class="font-bold text-white">Regras de Ajuste Manual:</div>
+          <div>• <strong>Entrada antecipada:</strong> Qualquer minuto antes da hora oficial de início do turno conta como hora extra.</div>
+          <div>• <strong>Entrada atrasada:</strong> Perde os 15 minutos extras anteriores à hora oficial de entrada, mas <strong>não retira</strong> horas extras restantes nem horas normais.</div>
+          <div>• <strong>Saída prolongada:</strong> Qualquer minuto após a hora oficial de saída soma como hora extra. Saída antecipada não retira extras acumuladas.</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAllViews() {
+    renderMonthYearSelectors();
+    applyRoleUI();
+    renderTabsHeader();
+    if (activeTab === 'summary') renderSummaryView();
+    else if (activeTab === 'element') renderElementDetailView();
+    else if (activeTab === 'graduados') renderGraduadosView();
+    else if (activeTab === 'rules') renderRulesView();
+  }
+
+  /* ==================== LOGIN & ARRANQUE ==================== */
+
+  function handleLoginSubmit() {
+    const email = (document.getElementById('loginEmailInput')?.value || '').trim().toLowerCase();
+    const pass = document.getElementById('loginPasswordInput')?.value || '';
+    const errEl = document.getElementById('loginErrorText');
+    if (errEl) errEl.classList.add('hidden');
+
+    const showErr = (m) => {
+      if (errEl) {
+        errEl.textContent = m;
+        errEl.classList.remove('hidden');
+      }
+    };
+
+    if (!email) return showErr('Introduza o seu email.');
+    if (!turnosState) return showErr('Os dados do Drive ainda não foram carregados. Clique em "Sincronizar".');
+
+    const el = (turnosState.elements || []).find((e) => String(e.email || '').trim().toLowerCase() === email);
+    const guest = !el ? (turnosState.guests || []).find((g) => String(g.email || '').trim().toLowerCase() === email) : null;
+    const account = el || guest;
+
+    if (!account) return showErr('Email não encontrado na Turnos EP.');
+    const storedPass = String(account.password || '');
+    if (storedPass && pass !== storedPass) return showErr('Palavra-passe incorreta.');
+
+    const roleLevel = resolveUserRoleLevel(account, Boolean(guest));
+    saveSession({
+      id: Number(account.id),
+      email: String(account.email).trim(),
+      password: storedPass,
+      name: account.name,
+      scaleNum: el ? (el.scaleNum || '') : '',
+      srh: el ? (el.srh || '') : '',
+      roleLevel,
+      isGuest: Boolean(guest)
+    });
+
+    document.getElementById('loginOverlay')?.classList.add('hidden');
+    renderAllViews();
+    showToast(`Bem-vindo, ${getFirstAndLastName(account.name)}!`);
+  }
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    const cfg = HorasEPDriveSync.loadCfg();
+    const urlInp = document.getElementById('cfgExecUrlInput');
+    const secInp = document.getElementById('cfgSecretInput');
+    if (urlInp) urlInp.value = cfg.execUrl;
+    if (secInp) secInp.value = cfg.secret;
+
+    const statusBanner = document.getElementById('loginSyncStatusText');
+    if (statusBanner) statusBanner.textContent = '⏳ A ler escalas e trocas da Turnos EP no Drive...';
+
+    const ok = await syncAllFromDrive(false);
+    if (statusBanner) {
+      statusBanner.textContent = ok
+        ? '✅ Dados da Turnos EP sincronizados! Pode iniciar sessão.'
+        : '⚠️ Sem ligação ao Drive. A usar dados em cache.';
+    }
+
+    if (restoreSavedSession()) {
+      document.getElementById('loginOverlay')?.classList.add('hidden');
+      renderAllViews();
+    } else {
+      document.getElementById('loginOverlay')?.classList.remove('hidden');
+    }
+
+    document.getElementById('loginForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      handleLoginSubmit();
+    });
+
+    document.getElementById('btnSwitchUser')?.addEventListener('click', () => {
+      saveSession(null);
+      document.getElementById('loginPasswordInput').value = '';
+      document.getElementById('loginOverlay')?.classList.remove('hidden');
+    });
+
+    document.getElementById('btnManualSync')?.addEventListener('click', async () => {
+      await syncAllFromDrive(true);
+      renderAllViews();
+    });
+
+    document.getElementById('selectMonth')?.addEventListener('change', (e) => {
+      selectedMonth = Number(e.target.value);
+      renderAllViews();
+    });
+
+    document.getElementById('selectYear')?.addEventListener('change', (e) => {
+      selectedYear = Number(e.target.value);
+      renderAllViews();
+    });
+
+    document.getElementById('tabBtnSummary')?.addEventListener('click', () => {
+      activeTab = 'summary';
+      renderAllViews();
+    });
+    document.getElementById('tabBtnElement')?.addEventListener('click', () => {
+      activeTab = 'element';
+      renderAllViews();
+    });
+    document.getElementById('tabBtnGraduados')?.addEventListener('click', () => {
+      activeTab = 'graduados';
+      renderAllViews();
+    });
+    document.getElementById('tabBtnRules')?.addEventListener('click', () => {
+      activeTab = 'rules';
+      renderAllViews();
+    });
+
+    document.getElementById('btnOpenScriptCfg')?.addEventListener('click', () => {
+      document.getElementById('scriptCfgModal')?.classList.remove('hidden');
+    });
+    document.getElementById('btnCloseScriptCfg')?.addEventListener('click', () => {
+      document.getElementById('scriptCfgModal')?.classList.add('hidden');
+    });
+    document.getElementById('btnSaveScriptCfg')?.addEventListener('click', async () => {
+      const newUrl = (document.getElementById('cfgExecUrlInput')?.value || '').trim();
+      const newSec = (document.getElementById('cfgSecretInput')?.value || '').trim();
+      if (!newUrl || !newSec) {
+        showToast('Preencha o URL e a APP_SECRET.');
+        return;
+      }
+      HorasEPDriveSync.saveCfg({ execUrl: newUrl, secret: newSec, lastSyncAt: '' });
+      document.getElementById('scriptCfgModal')?.classList.add('hidden');
+      await syncAllFromDrive(true);
+      renderAllViews();
+    });
+  });
+})(window);

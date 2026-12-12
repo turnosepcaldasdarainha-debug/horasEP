@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0c1520" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Horas EP" />
+  <link rel="icon" type="image/png" href="./1000101809.png" />
+  <link rel="apple-touch-icon" href="./1000101809.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <title>Horas EP — Contabilização de Horas e Horas Extras</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body class="bg-slate-950 text-slate-100 flex flex-col h-[100dvh] overflow-hidden select-none">
+
+  <!-- ==================== ECRÃ DE LOGIN ==================== -->
+  <div id="loginOverlay" class="fixed inset-0 bg-slate-950 z-[90] flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-slate-900 border border-slate-700/90 w-full max-w-sm rounded-3xl overflow-hidden shadow-2xl my-auto">
+      <div class="w-full border-b border-slate-800/90 px-4 pt-4 pb-3 flex flex-col items-center justify-center" style="background-color: #0c1520;">
+        <img
+          src="./TurnosEP_Logo2.jpg"
+          alt="Corpo da Guarda Prisional — Caldas da Rainha"
+          class="w-full max-h-40 object-contain mx-auto block"
+        />
+        <div class="mt-1 px-3 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-xs font-extrabold tracking-wide">
+          HORAS EP • Controlo de Horas e Extras
+        </div>
+      </div>
+
+      <div class="p-5 space-y-3.5">
+        <div class="text-center">
+          <p class="text-xs text-slate-300">Entre com as mesmas credenciais da <strong>Turnos EP</strong></p>
+        </div>
+
+        <form id="loginForm" class="space-y-3" onsubmit="return false;">
+          <div>
+            <label for="loginEmailInput" class="block text-[11px] font-semibold text-slate-300 mb-1">Email / Utilizador</label>
+            <input id="loginEmailInput" type="email" autocomplete="username" placeholder="exemplo@email.pt"
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-500" />
+          </div>
+
+          <div>
+            <label for="loginPasswordInput" class="block text-[11px] font-semibold text-slate-300 mb-1">Palavra-passe</label>
+            <div class="flex gap-1.5">
+              <input id="loginPasswordInput" type="password" autocomplete="current-password" placeholder="••••••••"
+                class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-sky-500" />
+              <button type="button"
+                onclick="var i=document.getElementById('loginPasswordInput');if(i){i.type=i.type==='password'?'text':'password';this.textContent=i.type==='password'?'👁️':'🙈';}"
+                class="px-2.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-200 hover:bg-slate-700 shrink-0"
+                title="Mostrar/ocultar palavra-passe">👁️</button>
+            </div>
+          </div>
+
+          <div class="text-xs text-sky-200 bg-sky-950/60 border border-sky-700/60 rounded-xl px-3 py-2">
+            <span id="loginSyncStatusText">⏳ A ler escalas e trocas da Turnos EP no Drive...</span>
+          </div>
+
+          <p id="loginErrorText" class="hidden text-xs text-rose-400 bg-rose-950/50 border border-rose-800/60 rounded-xl px-3 py-2"></p>
+
+          <button type="submit" class="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-sm shadow transition">
+            Entrar no Horas EP
+          </button>
+
+          <div class="pt-1 text-center text-[10px] text-slate-500">
+            Horas EP v1.0.0 • Corpo da Guarda Prisional • Caldas da Rainha
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== CABEÇALHO FIXO ==================== -->
+  <header class="bg-slate-900 border-b border-slate-800 px-3 py-2 shrink-0 z-30 shadow-md">
+    <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
+      <!-- Identidade e Seletor Mês/Ano -->
+      <div class="flex items-center gap-2 min-w-0">
+        <img src="./1000101809.png" alt="Logo" class="w-8 h-8 rounded-lg object-cover border border-slate-700 shrink-0" />
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <span class="font-extrabold text-sm text-white tracking-tight">Horas EP</span>
+            <span id="syncStatusBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Drive</span>
+          </div>
+          <div class="flex items-center gap-1.5 mt-0.5">
+            <span id="headerUserName" class="text-[11px] font-bold text-slate-300 truncate"></span>
+            <span id="headerUserRole"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Controlos de Mês, Ano, Sync e Conta -->
+      <div class="flex items-center gap-1.5 flex-wrap ml-auto">
+        <select id="selectMonth" aria-label="Mês"
+          class="bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-extrabold text-white focus:outline-none focus:border-sky-500">
+        </select>
+        <select id="selectYear" aria-label="Ano"
+          class="bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-extrabold text-white focus:outline-none focus:border-sky-500">
+        </select>
+
+        <button id="btnManualSync" type="button" title="Atualizar escalas e trocas da Turnos EP no Drive"
+          class="px-2.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-200 text-xs font-extrabold transition">
+          🔄 Sync
+        </button>
+
+        <button id="btnOpenScriptCfg" type="button" title="Configurar ligação Google Apps Script"
+          class="hidden px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition">
+          ⚙️
+        </button>
+
+        <button id="btnSwitchUser" type="button" title="Mudar de Utilizador / Sair"
+          class="px-2.5 py-1.5 rounded-xl bg-rose-950/70 hover:bg-rose-900 border border-rose-800/60 text-rose-200 text-xs font-bold transition">
+          Sair
+        </button>
+      </div>
+    </div>
+
+    <!-- Navegação por Separadores -->
+    <div class="max-w-6xl mx-auto mt-2 pt-2 border-t border-slate-800/80 flex items-center gap-1.5 overflow-x-auto">
+      <button id="tabBtnSummary" type="button">📊 Resumo Mensal</button>
+      <button id="tabBtnElement" type="button">📋 Ficha Diária</button>
+      <button id="tabBtnGraduados" type="button" class="hidden">🎖️ Graduados (Nível 2)</button>
+      <button id="tabBtnRules" type="button">📘 Regras de Horas</button>
+    </div>
+  </header>
+
+  <!-- ==================== ÁREA PRINCIPAL ==================== -->
+  <main class="flex-1 overflow-y-auto bg-slate-950 p-3 sm:p-4">
+    <div class="max-w-6xl mx-auto pb-16">
+      <div id="viewSummaryContainer"></div>
+      <div id="viewElementContainer" class="hidden"></div>
+      <div id="viewGraduadosContainer" class="hidden"></div>
+      <div id="viewRulesContainer" class="hidden"></div>
+    </div>
+  </main>
+
+  <!-- ==================== MODAL CONFIGURAÇÃO APPS SCRIPT (NÍVEL 1 ADMIN) ==================== -->
+  <div id="scriptCfgModal" class="fixed inset-0 bg-black/75 z-[80] hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 w-full max-w-md rounded-3xl overflow-hidden shadow-2xl">
+      <div class="p-4 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h3 class="font-extrabold text-base text-white">Ligação Google Drive (Apps Script)</h3>
+          <p class="text-xs text-slate-400">Lê escalas_drive_data.json e guarda horas_ep_data.json</p>
+        </div>
+        <button id="btnCloseScriptCfg" type="button" class="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white">✕</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <div>
+          <label for="cfgExecUrlInput" class="block text-[11px] font-semibold text-slate-300 mb-1">URL Apps Script (/exec)</label>
+          <input id="cfgExecUrlInput" type="url" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-slate-100" />
+        </div>
+        <div>
+          <label for="cfgSecretInput" class="block text-[11px] font-semibold text-slate-300 mb-1">Chave Secreta (APP_SECRET)</label>
+          <input id="cfgSecretInput" type="text" class="masked-secret-input w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-slate-100" />
+        </div>
+        <button id="btnSaveScriptCfg" type="button" class="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold">
+          💾 Guardar e Sincronizar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastMessage" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[95] hidden bg-slate-800 border border-slate-600 text-white px-4 py-2.5 rounded-2xl shadow-xl text-xs font-semibold max-w-[92vw] text-center"></div>
+
+  <script src="./js/turnos-reader.js"></script>
+  <script src="./js/hours-engine.js"></script>
+  <script src="./js/drive-sync.js"></script>
+  <script src="./js/exports.js"></script>
+  <script src="./js/app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function () {});
+      });
+    }
+  </script>
+</body>
+</html>

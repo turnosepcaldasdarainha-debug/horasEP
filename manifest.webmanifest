@@ -1,0 +1,22 @@
+{
+  "name": "Horas EP — Contabilização de Horas e Extras",
+  "short_name": "Horas EP",
+  "description": "Complemento da Turnos EP para contabilização mensal de horas normais e extraordinárias — EP Caldas da Rainha",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0c1520",
+  "theme_color": "#0c1520",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./1000101809.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
