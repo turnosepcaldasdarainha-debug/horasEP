@@ -8,8 +8,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Horas EP" />
-  <link rel="icon" type="image/png" href="./1000101809.png" />
-  <link rel="apple-touch-icon" href="./1000101809.png" />
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <title>Horas EP — Contabilização de Horas e Horas Extras</title>
   <script src="https://cdn.tailwindcss.com"></script>
@@ -27,8 +27,8 @@
     <div class="bg-slate-900 border border-slate-700/90 w-full max-w-sm rounded-3xl overflow-hidden shadow-2xl my-auto">
       <div class="w-full border-b border-slate-800/90 px-4 pt-4 pb-3 flex flex-col items-center justify-center" style="background-color: #0c1520;">
         <img
-          src="./TurnosEP_Logo2.jpg"
-          alt="Corpo da Guarda Prisional — Caldas da Rainha"
+          src="./HorasEP_Logo.jpg"
+          alt="Corpo da Guarda Prisional — Caldas da Rainha — Horas EP"
           class="w-full max-h-40 object-contain mx-auto block"
         />
         <div class="mt-1 px-3 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-xs font-extrabold tracking-wide">
@@ -70,6 +70,16 @@
             Entrar no Horas EP
           </button>
 
+          <div id="pwaInstallBox" class="hidden pt-1">
+            <button id="btnInstallPwa" type="button"
+              class="w-full py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/50 text-emerald-200 font-bold text-xs transition flex items-center justify-center gap-1.5">
+              📲 Instalar App "Horas EP" no Telemóvel
+            </button>
+            <p id="iosInstallHint" class="hidden mt-1.5 text-[11px] text-amber-200 bg-amber-950/60 border border-amber-700/50 rounded-xl px-3 py-2 text-center">
+              No iPhone/iPad (Safari): toque em <strong>Partilhar (↑)</strong> e depois em <strong>Adicionar ao Ecrã Principal</strong> para instalar como <strong>Horas EP</strong>.
+            </p>
+          </div>
+
           <div class="pt-1 text-center text-[10px] text-slate-500">
             Horas EP v1.0.0 • Corpo da Guarda Prisional • Caldas da Rainha
           </div>
@@ -83,7 +93,7 @@
     <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
       <!-- Identidade e Seletor Mês/Ano -->
       <div class="flex items-center gap-2 min-w-0">
-        <img src="./1000101809.png" alt="Logo" class="w-8 h-8 rounded-lg object-cover border border-slate-700 shrink-0" />
+        <img src="./icon-192.png" alt="Horas EP" class="w-8 h-8 rounded-lg object-cover border border-slate-700 shrink-0" />
         <div class="min-w-0">
           <div class="flex items-center gap-1.5">
             <span class="font-extrabold text-sm text-white tracking-tight">Horas EP</span>
@@ -180,6 +190,43 @@
         navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function () {});
       });
     }
+
+    (function () {
+      var deferredPrompt = null;
+      var installBox = document.getElementById('pwaInstallBox');
+      var installBtn = document.getElementById('btnInstallPwa');
+      var iosHint = document.getElementById('iosInstallHint');
+      var isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+      if (isStandalone || !installBox || !installBtn) return;
+
+      var isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+      if (isIos) {
+        installBox.classList.remove('hidden');
+        installBtn.addEventListener('click', function () {
+          if (iosHint) iosHint.classList.toggle('hidden');
+        });
+      }
+
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        deferredPrompt = e;
+        installBox.classList.remove('hidden');
+      });
+
+      installBtn.addEventListener('click', function () {
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        deferredPrompt.userChoice.finally(function () {
+          deferredPrompt = null;
+          installBox.classList.add('hidden');
+        });
+      });
+
+      window.addEventListener('appinstalled', function () {
+        installBox.classList.add('hidden');
+      });
+    })();
   </script>
 </body>
 </html>

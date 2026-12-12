@@ -1,10 +1,13 @@
-/* Service Worker — Horas EP v1.0.0 */
-const CACHE_NAME = 'horas-ep-cache-v1-0-0';
+/* Service Worker — Horas EP v1.0.1 */
+const CACHE_NAME = 'horas-ep-cache-v1-0-1';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './HorasEP_Logo.jpg',
+  './icon-192.png',
+  './icon-512.png',
   './css/app.css',
   './js/turnos-reader.js',
   './js/hours-engine.js',
