@@ -1,4 +1,4 @@
-/* Horas EP — Sincronização com Google Apps Script (v1.1.0) */
+/* Horas EP — Sincronização com Google Apps Script (v1.2.0) */
 (function (global) {
   'use strict';
 
@@ -43,10 +43,23 @@
         }
       });
     }
+
+    const chefiaSet = new Set(
+      (Array.isArray(src.chefiaIds) ? src.chefiaIds : [])
+        .map(Number)
+        .filter((n) => Number.isFinite(n) && n > 0)
+    );
+
+    const graduadosSet = new Set(
+      (Array.isArray(src.graduadosIds) ? src.graduadosIds : [])
+        .map(Number)
+        .filter((n) => Number.isFinite(n) && n > 0 && !chefiaSet.has(n))
+    );
+
     return {
       overrides: (src.overrides && typeof src.overrides === 'object') ? src.overrides : {},
-      graduadosIds: Array.isArray(src.graduadosIds) ? src.graduadosIds.map(Number).filter((n) => n > 0) : [],
-      chefiaIds: Array.isArray(src.chefiaIds) ? src.chefiaIds.map(Number).filter((n) => n > 0) : [],
+      graduadosIds: Array.from(graduadosSet),
+      chefiaIds: Array.from(chefiaSet),
       diurnoSchedules: cleanDiurno,
       _updatedAt: Number(src._updatedAt) || 0
     };
@@ -145,7 +158,11 @@
       if (jsonHours && jsonHours.ok && jsonHours.hoursData && typeof jsonHours.hoursData === 'object') {
         remoteHours = normalizeHoursPayload(jsonHours.hoursData);
       }
-    } catch (e) {}
+    } catch (e) {
+      if (jsonTurnos && jsonTurnos.hoursData && typeof jsonTurnos.hoursData === 'object') {
+        remoteHours = normalizeHoursPayload(jsonTurnos.hoursData);
+      }
+    }
 
     cfg.lastSyncAt = new Date().toLocaleString('pt-PT');
     saveCfg(cfg);
@@ -182,7 +199,11 @@
         saveCfg(cfg);
         return { ok: true, remoteSaved: true };
       }
-      return { ok: true, remoteSaved: false };
+      return {
+        ok: true,
+        remoteSaved: false,
+        error: (json && json.error) || 'Apps Script não devolveu hoursSaved: true'
+      };
     } catch (e) {
       return { ok: false, remoteSaved: false, error: e.message || String(e) };
     }

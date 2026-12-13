@@ -1,4 +1,4 @@
-/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.1.0) */
+/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.2.0) */
 (function (global) {
   'use strict';
 
@@ -84,18 +84,20 @@
 
   /**
    * 4 Níveis:
-   * - '1'  (Administrador): acesso a tudo (inclui Ligação Google Drive, acessos, diurnos, editar todos)
-   * - '1a' (Escalador / Chefia): sem acesso à Ligação Google Drive nem ao Nível 1; gere diurnos, níveis 1a/2/3 e horas
-   * - '2'  (Graduados): só podem lançar/editar horas a todos os elementos
-   * - '3'  (Elementos): só podem ver o seu próprio mapa de horário, horas e horas extras
+   * - '1'  (Administrador): acesso a tudo
+   * - '1a' (Escalador / Chefia): acesso a tudo excepto roda das definições
+   * - '2'  (Graduados): ver/editar todos, Horário dos Diurnos, Resumo Mensal, Sync, Regras de Horas, Hoje, Mês, Ano, PDF Ficha Individual (sem definições nem Níveis de Acesso)
+   * - '3'  (Elementos): só "Ver" (separador "Ver") do próprio, Regras de Horas, Hoje, Mês, Ano, PDF Ficha Individual (sem Diurnos, Resumo Mensal, Níveis de Acesso, Sync, definições)
    */
   function resolveUserRoleLevel(account, isGuestAccount) {
     if (isGuestAccount) return '3';
     if (Number(account.level) === 1) return '1';
+    const idNum = Number(account.id);
     const chefiaSet = new Set((hoursState.chefiaIds || []).map(Number));
-    if (chefiaSet.has(Number(account.id)) || String(account.role || '').toLowerCase() === '1a') return '1a';
+    if (chefiaSet.has(idNum)) return '1a';
     const graduadosSet = new Set((hoursState.graduadosIds || []).map(Number));
-    if (graduadosSet.has(Number(account.id))) return '2';
+    if (graduadosSet.has(idNum)) return '2';
+    if (String(account.role || '').toLowerCase() === '1a') return '1a';
     return '3';
   }
 
@@ -111,9 +113,14 @@
     return getRole() === '1';
   }
 
+  function canSyncManual() {
+    const r = getRole();
+    return r === '1' || r === '1a' || r === '2';
+  }
+
   function canManageDiurnos() {
     const r = getRole();
-    return r === '1' || r === '1a';
+    return r === '1' || r === '1a' || r === '2';
   }
 
   function canManageRoles() {
@@ -129,6 +136,10 @@
   function canViewAllElements() {
     const r = getRole();
     return r === '1' || r === '1a' || r === '2';
+  }
+
+  function getElementTabLabel() {
+    return canEditElementHours() ? '📋 Ver / Editar' : '👁️ Ver';
   }
 
   function getRoleBadgeHTML(roleLevel) {
@@ -202,7 +213,7 @@
     }
   }
 
-  function persistHoursStateAndSync(immediate = false) {
+  function persistHoursStateAndSync(immediate = false, onRemoteDone = null) {
     hoursState._updatedAt = Date.now();
     HorasEPDriveSync.saveLocalHoursState(hoursState);
     clearTimeout(saveTimer);
@@ -210,6 +221,7 @@
     saveTimer = setTimeout(async () => {
       const res = await HorasEPDriveSync.pushHoursToDrive(hoursState);
       updateSyncStatusIndicator(res.remoteSaved ? 'synced' : 'local_only');
+      if (typeof onRemoteDone === 'function') onRemoteDone(res);
     }, delay);
   }
 
@@ -289,6 +301,12 @@
     if (userNameEl) userNameEl.textContent = getFirstAndLastName(currentUser.name);
     if (userRoleEl) userRoleEl.innerHTML = getRoleBadgeHTML(currentUser.roleLevel);
 
+    const canSync = canSyncManual();
+    const syncBadge = document.getElementById('syncStatusBadge');
+    const btnSync = document.getElementById('btnManualSync');
+    if (syncBadge) syncBadge.classList.toggle('hidden', !canSync);
+    if (btnSync) btnSync.classList.toggle('hidden', !canSync);
+
     document.getElementById('btnOpenScriptCfg')?.classList.toggle('hidden', !hasDriveConfigAccess());
     if (!hasDriveConfigAccess()) {
       document.getElementById('scriptCfgModal')?.classList.add('hidden');
@@ -296,7 +314,12 @@
 
     document.getElementById('tabBtnGraduados')?.classList.toggle('hidden', !canManageRoles());
     if (!canManageRoles() && activeTab === 'graduados') {
-      activeTab = 'summary';
+      activeTab = canViewAllElements() ? 'summary' : 'element';
+    }
+
+    const tabElBtn = document.getElementById('tabBtnElement');
+    if (tabElBtn) {
+      tabElBtn.textContent = getElementTabLabel();
     }
 
     if (!canViewAllElements()) {
@@ -328,6 +351,9 @@
     tabs.forEach((t) => {
       const b = document.getElementById(t.btnId);
       if (!b) return;
+      if (t.id === 'element') {
+        b.textContent = getElementTabLabel();
+      }
       if (activeTab === t.id) {
         b.className = 'px-3 py-1.5 rounded-xl text-xs font-extrabold bg-sky-600 text-white shadow transition whitespace-nowrap';
       } else {
@@ -484,6 +510,7 @@
 
     const formatHHMM = HorasEPHoursEngine.formatMinutesAsHHMM;
     const canEdit = canEditElementHours();
+    const showDiurnosBtn = canManageDiurnos();
 
     const tableRowsHtml = rowsData.length === 0
       ? `<tr><td colspan="8" class="py-8 text-center text-xs text-slate-400">Nenhum elemento encontrado para "${escapeHtml(searchQuery)}".</td></tr>`
@@ -508,7 +535,7 @@
               <td class="px-3 py-2.5 text-xs text-right font-mono font-extrabold text-emerald-300">${formatHHMM(mSum.totalAllMinutes)}</td>
               <td class="px-3 py-2.5 text-right whitespace-nowrap">
                 <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${canEdit ? 'bg-sky-600/25 text-sky-200 border border-sky-500/40' : 'bg-slate-800 text-slate-300 border border-slate-700'}">
-                  ${canEdit ? '✏️ Ver / Editar' : '👁️ Consultar'}
+                  ${canEdit ? '✏️ Ver / Editar' : '👁️ Ver'}
                 </span>
               </td>
             </tr>
@@ -551,9 +578,11 @@
         </div>
 
         <div class="flex items-center gap-2 shrink-0 flex-wrap">
-          <button id="btnOpenDiurnosModal" type="button" class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
-            <span>☀️</span><span>Horário dos Diurnos</span>
-          </button>
+          ${showDiurnosBtn ? `
+            <button id="btnOpenDiurnosModal" type="button" class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
+              <span>☀️</span><span>Horário dos Diurnos</span>
+            </button>
+          ` : ''}
           <button id="btnExportExcelMonth" type="button" class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
             <span>📊</span><span>Excel (.xlsx)</span>
           </button>
@@ -587,6 +616,7 @@
     `;
 
     document.getElementById('btnOpenDiurnosModal')?.addEventListener('click', () => {
+      if (!canManageDiurnos()) return;
       renderDiurnosModalContent();
       document.getElementById('diurnosScheduleModal')?.classList.remove('hidden');
     });
@@ -668,6 +698,7 @@
     );
     const formatHHMM = HorasEPHoursEngine.formatMinutesAsHHMM;
     const canEdit = canEditElementHours();
+    const showDiurnosBtn = canManageDiurnos();
 
     const elOptionsHtml = ordered.map((item) =>
       `<option value="${item.id}" ${Number(item.id) === Number(el.id) ? 'selected' : ''}>${escapeHtml(formatElementShortLabel(item))}${item.srh ? ` (SRH ${item.srh})` : ''}</option>`
@@ -825,7 +856,7 @@
             `}
           </div>
           <div class="flex items-center gap-2 shrink-0 flex-wrap">
-            ${viewAll ? `
+            ${showDiurnosBtn ? `
               <button id="btnOpenDiurnosModalDetail" type="button" class="px-3 py-2 rounded-xl bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-200 font-extrabold text-xs transition flex items-center gap-1.5">
                 <span>☀️</span><span>Horário dos Diurnos</span>
               </button>
@@ -857,7 +888,7 @@
 
         ${!canEdit ? `
           <div class="text-[11px] text-slate-300 bg-slate-800/70 border border-slate-700 rounded-xl px-3 py-2">
-            👁️ <strong>Nível 3 (Elemento):</strong> Visualização do seu mapa de horário, horas e horas extras (sem edição).
+            👁️ <strong>Nível 3 (Elemento):</strong> Consulta do seu mapa de horário, horas e horas extras.
           </div>
         ` : ''}
       </div>
@@ -868,6 +899,7 @@
     `;
 
     document.getElementById('btnBackToSummary')?.addEventListener('click', () => {
+      if (!canViewAllElements()) return;
       activeTab = 'summary';
       applyRoleUI();
       renderTabsHeader();
@@ -875,11 +907,13 @@
     });
 
     document.getElementById('detailElementSelect')?.addEventListener('change', (e) => {
+      if (!canViewAllElements()) return;
       selectedElementId = Number(e.target.value);
       renderElementDetailView();
     });
 
     document.getElementById('btnOpenDiurnosModalDetail')?.addEventListener('click', () => {
+      if (!canManageDiurnos()) return;
       renderDiurnosModalContent();
       document.getElementById('diurnosScheduleModal')?.classList.remove('hidden');
     });
@@ -1003,7 +1037,7 @@
           <p class="text-xs text-slate-400 mt-0.5">
             ${isAdmin
               ? '<strong>Nível 1 (Administrador):</strong> acesso total, incluindo Ligação Google Drive e gestão dos níveis 1a, 2 e 3.'
-              : '<strong>Nível 1a (Escalador / Chefia):</strong> pode atribuir níveis <strong>1a</strong>, <strong>2</strong> e <strong>3</strong>. Sem acesso ao Nível 1 nem à Ligação Google Drive.'}
+              : '<strong>Nível 1a (Escalador / Chefia):</strong> acesso a tudo excepto à roda das definições; pode atribuir níveis <strong>1a</strong>, <strong>2</strong> e <strong>3</strong>.'}
           </p>
         </div>
         <div class="space-y-2">
@@ -1014,6 +1048,7 @@
 
     container.querySelectorAll('.sel-user-role').forEach((sel) => {
       sel.addEventListener('change', () => {
+        if (!canManageRoles()) return;
         const idNum = Number(sel.dataset.elId);
         const val = sel.value;
         const cSet = new Set((hoursState.chefiaIds || []).map(Number));
@@ -1027,9 +1062,15 @@
 
         hoursState.chefiaIds = Array.from(cSet);
         hoursState.graduadosIds = Array.from(gSet);
-        persistHoursStateAndSync(true);
+
+        persistHoursStateAndSync(true, (res) => {
+          if (res && res.remoteSaved) {
+            showToast('☁️ Nível guardado no Drive!');
+          } else {
+            showToast('💾 Guardado localmente (Drive pendente/não confirmado).');
+          }
+        });
         renderGraduadosView();
-        showToast('Nível de acesso atualizado.');
       });
     });
   }
@@ -1215,6 +1256,7 @@
     });
 
     document.getElementById('btnManualSync')?.addEventListener('click', async () => {
+      if (!canSyncManual()) return;
       await syncAllFromDrive(true);
       renderAllViews();
     });
