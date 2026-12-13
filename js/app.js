@@ -1,4 +1,4 @@
-/* Horas EP — Controlador Principal, Permissões (3 Níveis) e Interface (v1.0.0) */
+/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.1.0) */
 (function (global) {
   'use strict';
 
@@ -23,7 +23,7 @@
   let turnosState = null;
   let turnosReader = null;
   let hoursState = HorasEPDriveSync.loadLocalHoursState();
-  let currentUser = null; // { id, email, name, scaleNum, srh, roleLevel: 1 | 2 | 3 }
+  let currentUser = null; // roleLevel: '1' | '1a' | '2' | '3'
 
   const now = new Date();
   let selectedYear = now.getFullYear();
@@ -31,7 +31,7 @@
   let activeTab = 'summary'; // 'summary' | 'element' | 'graduados' | 'rules'
   let selectedElementId = null;
   let searchQuery = '';
-  let sortMode = 'scaleNum'; // 'scaleNum' | 'alpha' | 'extraDesc'
+  let sortMode = 'scaleNum';
   let saveTimer = null;
 
   function showToast(msg) {
@@ -83,35 +83,66 @@
   }
 
   /**
-   * Determina o Nível de Acesso na app Horas EP:
-   * - Nível 1: Administrador (level === 1 na Turnos EP) -> Acesso total (editar horas, gerir Graduados de Serviço, configurações Drive, exportações).
-   * - Nível 2: Graduado de Serviço (id incluído em hoursState.graduadosIds pelo Administrador) -> Pode alterar as horas de todos os elementos.
-   * - Nível 3: Elemento (restantes elementos / convidados) -> Apenas leitura.
+   * 4 Níveis:
+   * - '1'  (Administrador): acesso a tudo (inclui Ligação Google Drive, acessos, diurnos, editar todos)
+   * - '1a' (Escalador / Chefia): sem acesso à Ligação Google Drive nem ao Nível 1; gere diurnos, níveis 1a/2/3 e horas
+   * - '2'  (Graduados): só podem lançar/editar horas a todos os elementos
+   * - '3'  (Elementos): só podem ver o seu próprio mapa de horário, horas e horas extras
    */
   function resolveUserRoleLevel(account, isGuestAccount) {
-    if (isGuestAccount) return 3;
-    if (Number(account.level) === 1) return 1;
+    if (isGuestAccount) return '3';
+    if (Number(account.level) === 1) return '1';
+    const chefiaSet = new Set((hoursState.chefiaIds || []).map(Number));
+    if (chefiaSet.has(Number(account.id)) || String(account.role || '').toLowerCase() === '1a') return '1a';
     const graduadosSet = new Set((hoursState.graduadosIds || []).map(Number));
-    if (graduadosSet.has(Number(account.id))) return 2;
-    return 3;
+    if (graduadosSet.has(Number(account.id))) return '2';
+    return '3';
+  }
+
+  function getRole() {
+    return currentUser ? String(currentUser.roleLevel || '3') : '3';
   }
 
   function isAdminLevel1() {
-    return Boolean(currentUser && currentUser.roleLevel === 1);
+    return getRole() === '1';
+  }
+
+  function hasDriveConfigAccess() {
+    return getRole() === '1';
+  }
+
+  function canManageDiurnos() {
+    const r = getRole();
+    return r === '1' || r === '1a';
+  }
+
+  function canManageRoles() {
+    const r = getRole();
+    return r === '1' || r === '1a';
   }
 
   function canEditElementHours() {
-    return Boolean(currentUser && (currentUser.roleLevel === 1 || currentUser.roleLevel === 2));
+    const r = getRole();
+    return r === '1' || r === '1a' || r === '2';
+  }
+
+  function canViewAllElements() {
+    const r = getRole();
+    return r === '1' || r === '1a' || r === '2';
   }
 
   function getRoleBadgeHTML(roleLevel) {
-    if (roleLevel === 1) {
+    const r = String(roleLevel);
+    if (r === '1') {
       return '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-400/50">Nível 1 • Administrador</span>';
     }
-    if (roleLevel === 2) {
-      return '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-500/20 text-sky-300 border border-sky-400/50">Nível 2 • Graduado de Serviço</span>';
+    if (r === '1a') {
+      return '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-500/20 text-purple-300 border border-purple-400/50">Nível 1a • Escalador / Chefia</span>';
     }
-    return '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-700 text-slate-200 border border-slate-600">Nível 3 • Elemento (Leitura)</span>';
+    if (r === '2') {
+      return '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-500/20 text-sky-300 border border-sky-400/50">Nível 2 • Graduados</span>';
+    }
+    return '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-700 text-slate-200 border border-slate-600">Nível 3 • Elemento</span>';
   }
 
   function saveSession(sessionObj) {
@@ -135,7 +166,6 @@
       );
       if (el) {
         if (String(el.password || '').trim() && s.password !== String(el.password)) return false;
-        const roleLevel = resolveUserRoleLevel(el, false);
         saveSession({
           id: Number(el.id),
           email: String(el.email).trim(),
@@ -143,7 +173,7 @@
           name: el.name,
           scaleNum: el.scaleNum || '',
           srh: el.srh || '',
-          roleLevel,
+          roleLevel: resolveUserRoleLevel(el, false),
           isGuest: false
         });
         return true;
@@ -161,7 +191,7 @@
           name: g.name,
           scaleNum: '',
           srh: '',
-          roleLevel: 3,
+          roleLevel: '3',
           isGuest: true
         });
         return true;
@@ -213,6 +243,8 @@
         hoursState = {
           overrides: remoteHours.overrides || {},
           graduadosIds: remoteHours.graduadosIds || [],
+          chefiaIds: remoteHours.chefiaIds || [],
+          diurnoSchedules: remoteHours.diurnoSchedules || {},
           _updatedAt: remoteHours._updatedAt || 0
         };
         HorasEPDriveSync.saveLocalHoursState(hoursState);
@@ -238,27 +270,51 @@
     }
   }
 
+  function getDiurnoScheduledElements() {
+    const ordered = getOrderedElements();
+    const schedules = Array.isArray(turnosState && turnosState.schedules) ? turnosState.schedules : [];
+    const diurnoIds = new Set(
+      schedules
+        .filter((s) => String(s.startCycleIndex || '').toUpperCase() === 'DIURNO')
+        .map((s) => Number(s.elementId))
+    );
+    return ordered.filter((el) => diurnoIds.has(Number(el.id)));
+  }
+
   function applyRoleUI() {
     if (!currentUser) return;
-    const isAdmin = isAdminLevel1();
 
     const userNameEl = document.getElementById('headerUserName');
     const userRoleEl = document.getElementById('headerUserRole');
     if (userNameEl) userNameEl.textContent = getFirstAndLastName(currentUser.name);
     if (userRoleEl) userRoleEl.innerHTML = getRoleBadgeHTML(currentUser.roleLevel);
 
-    // Separador "Graduados (Nível 2)" e botão "Config. Drive" exclusivos para Nível 1 (Administrador)
-    document.getElementById('tabBtnGraduados')?.classList.toggle('hidden', !isAdmin);
-    document.getElementById('btnOpenScriptCfg')?.classList.toggle('hidden', !isAdmin);
+    document.getElementById('btnOpenScriptCfg')?.classList.toggle('hidden', !hasDriveConfigAccess());
+    if (!hasDriveConfigAccess()) {
+      document.getElementById('scriptCfgModal')?.classList.add('hidden');
+    }
 
-    if (!isAdmin && activeTab === 'graduados') {
+    document.getElementById('tabBtnGraduados')?.classList.toggle('hidden', !canManageRoles());
+    if (!canManageRoles() && activeTab === 'graduados') {
       activeTab = 'summary';
     }
 
-    const ordered = getOrderedElements();
-    if (!selectedElementId || !ordered.some((e) => Number(e.id) === Number(selectedElementId))) {
-      const ownMatch = ordered.find((e) => Number(e.id) === Number(currentUser.id));
-      selectedElementId = ownMatch ? Number(ownMatch.id) : (ordered[0] ? Number(ordered[0].id) : null);
+    if (!canViewAllElements()) {
+      selectedElementId = Number(currentUser.id);
+      if (activeTab === 'summary') {
+        activeTab = 'element';
+      }
+    } else {
+      const ordered = getOrderedElements();
+      if (!selectedElementId || !ordered.some((e) => Number(e.id) === Number(selectedElementId))) {
+        const ownMatch = ordered.find((e) => Number(e.id) === Number(currentUser.id));
+        selectedElementId = ownMatch ? Number(ownMatch.id) : (ordered[0] ? Number(ordered[0].id) : null);
+      }
+    }
+
+    const btnToday = document.getElementById('btnGoToday');
+    if (btnToday) {
+      btnToday.classList.toggle('hidden', activeTab !== 'element');
     }
   }
 
@@ -279,9 +335,10 @@
       }
     });
 
-    document.getElementById('viewSummaryContainer')?.classList.toggle('hidden', activeTab !== 'summary');
+    document.getElementById('tabBtnSummary')?.classList.toggle('hidden', !canViewAllElements());
+    document.getElementById('viewSummaryContainer')?.classList.toggle('hidden', activeTab !== 'summary' || !canViewAllElements());
     document.getElementById('viewElementContainer')?.classList.toggle('hidden', activeTab !== 'element');
-    document.getElementById('viewGraduadosContainer')?.classList.toggle('hidden', activeTab !== 'graduados');
+    document.getElementById('viewGraduadosContainer')?.classList.toggle('hidden', activeTab !== 'graduados' || !canManageRoles());
     document.getElementById('viewRulesContainer')?.classList.toggle('hidden', activeTab !== 'rules');
   }
 
@@ -304,11 +361,86 @@
     if (yearSel) yearSel.value = String(selectedYear);
   }
 
+  function goToTodayDate() {
+    const today = new Date();
+    selectedYear = today.getFullYear();
+    selectedMonth = today.getMonth();
+    const todayISO = `${selectedYear}-${String(selectedMonth + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    activeTab = 'element';
+    renderAllViews();
+
+    setTimeout(() => {
+      const target = document.querySelector(`[data-day-iso="${todayISO}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.classList.add('ring-2', 'ring-sky-400');
+        setTimeout(() => target.classList.remove('ring-2', 'ring-sky-400'), 1800);
+      }
+    }, 60);
+    showToast(`Hoje: ${String(today.getDate()).padStart(2, '0')}/${String(selectedMonth + 1).padStart(2, '0')}/${selectedYear}`);
+  }
+
+  /* ==================== MODAL "HORÁRIO DOS DIURNOS" ==================== */
+
+  function renderDiurnosModalContent() {
+    const listEl = document.getElementById('diurnosElementsList');
+    if (!listEl) return;
+
+    const diurnoElements = getDiurnoScheduledElements();
+    const diurnoMap = hoursState.diurnoSchedules || {};
+    const editable = canManageDiurnos();
+
+    if (diurnoElements.length === 0) {
+      listEl.innerHTML = `
+        <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-center text-xs text-slate-400">
+          Nenhum elemento tem atualmente o turno/regime <strong>Diurno</strong> definido na Escala.
+        </div>
+      `;
+      return;
+    }
+
+    listEl.innerHTML = diurnoElements.map((el) => {
+      const curMode = diurnoMap[Number(el.id)] || '08-16';
+      const hintText = curMode === '09-17'
+        ? 'Entrada 09:00 • Saída 17:00 • 0:00 extra por defeito'
+        : 'Entrada 07:45 • Saída normal • +0:15 extra/dia por defeito';
+
+      return `
+        <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-xs sm:text-sm font-bold text-white truncate">${escapeHtml(formatElementShortLabel(el))}</div>
+            <div class="text-[11px] text-slate-400">${escapeHtml(hintText)}</div>
+          </div>
+          <select data-el-id="${el.id}" ${!editable ? 'disabled' : ''}
+            class="sel-diurno-habitual bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-extrabold text-sky-300 focus:outline-none focus:border-sky-500 disabled:opacity-70 shrink-0">
+            <option value="08-16" ${curMode === '08-16' ? 'selected' : ''}>08-16</option>
+            <option value="08-18" ${curMode === '08-18' ? 'selected' : ''}>08-18</option>
+            <option value="08-19" ${curMode === '08-19' ? 'selected' : ''}>08-19</option>
+            <option value="09-17" ${curMode === '09-17' ? 'selected' : ''}>09-17</option>
+          </select>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.sel-diurno-habitual').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        if (!canManageDiurnos()) return;
+        const elId = Number(sel.dataset.elId);
+        if (!hoursState.diurnoSchedules) hoursState.diurnoSchedules = {};
+        hoursState.diurnoSchedules[elId] = sel.value;
+        persistHoursStateAndSync(true);
+        renderDiurnosModalContent();
+        renderAllViews();
+        showToast('Horário habitual de Diurno atualizado.');
+      });
+    });
+  }
+
   /* ==================== VISTA 1: RESUMO MENSAL GERAL ==================== */
 
   function renderSummaryView() {
     const container = document.getElementById('viewSummaryContainer');
-    if (!container || !turnosReader) return;
+    if (!container || !turnosReader || !canViewAllElements()) return;
 
     const ordered = getOrderedElements();
     const q = searchQuery.trim().toLowerCase();
@@ -319,7 +451,8 @@
         el.id,
         selectedYear,
         selectedMonth,
-        hoursState.overrides
+        hoursState.overrides,
+        hoursState.diurnoSchedules
       );
       return { el, mSum };
     });
@@ -383,7 +516,6 @@
         }).join('');
 
     container.innerHTML = `
-      <!-- KPIs do Mês -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-4">
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3">
           <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Elementos</div>
@@ -407,7 +539,6 @@
         </div>
       </div>
 
-      <!-- Barra de Pesquisa, Ordenação e Exportação -->
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 mb-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
         <div class="flex flex-1 items-center gap-2 min-w-0">
           <input id="summarySearchInput" type="text" value="${escapeHtml(searchQuery)}" placeholder="🔎 Procurar por Nome, Nº Escala ou SRH..."
@@ -419,7 +550,10 @@
           </select>
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-2 shrink-0 flex-wrap">
+          <button id="btnOpenDiurnosModal" type="button" class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
+            <span>☀️</span><span>Horário dos Diurnos</span>
+          </button>
           <button id="btnExportExcelMonth" type="button" class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
             <span>📊</span><span>Excel (.xlsx)</span>
           </button>
@@ -429,7 +563,6 @@
         </div>
       </div>
 
-      <!-- Tabela de Elementos -->
       <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
         <div class="overflow-x-auto">
           <table class="w-full text-left border-collapse">
@@ -452,6 +585,11 @@
         </div>
       </div>
     `;
+
+    document.getElementById('btnOpenDiurnosModal')?.addEventListener('click', () => {
+      renderDiurnosModalContent();
+      document.getElementById('diurnosScheduleModal')?.classList.remove('hidden');
+    });
 
     document.getElementById('summarySearchInput')?.addEventListener('input', (e) => {
       searchQuery = e.target.value;
@@ -493,6 +631,7 @@
         selectedElementId = Number(tr.dataset.elId);
         activeTab = 'element';
         renderTabsHeader();
+        applyRoleUI();
         renderElementDetailView();
       });
     });
@@ -504,13 +643,19 @@
     const container = document.getElementById('viewElementContainer');
     if (!container || !turnosReader) return;
 
-    const ordered = getOrderedElements();
+    const viewAll = canViewAllElements();
+    const ordered = viewAll
+      ? getOrderedElements()
+      : getOrderedElements().filter((e) => Number(e.id) === Number(currentUser.id));
+
     if (ordered.length === 0) {
-      container.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-400">Sem elementos registados na Turnos EP.</div>`;
+      container.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-400">Sem dados de horário disponíveis.</div>`;
       return;
     }
 
-    const el = ordered.find((e) => Number(e.id) === Number(selectedElementId)) || ordered[0];
+    const el = viewAll
+      ? (ordered.find((e) => Number(e.id) === Number(selectedElementId)) || ordered[0])
+      : ordered[0];
     selectedElementId = Number(el.id);
 
     const mSum = HorasEPHoursEngine.computeMonthSummaryForElement(
@@ -518,7 +663,8 @@
       el.id,
       selectedYear,
       selectedMonth,
-      hoursState.overrides
+      hoursState.overrides,
+      hoursState.diurnoSchedules
     );
     const formatHHMM = HorasEPHoursEngine.formatMinutesAsHHMM;
     const canEdit = canEditElementHours();
@@ -541,7 +687,7 @@
       if (!dObj.isWorkDay) {
         const badgeStyle = SHIFT_BADGE_STYLES[dObj.statusCode] || { bg: '#1e293b', text: '#94a3b8', border: '#334155' };
         return `
-          <div class="bg-slate-900/60 border border-slate-800/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+          <div data-day-iso="${dObj.dateISO}" class="bg-slate-900/60 border border-slate-800/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs transition">
             <div class="flex items-center gap-2 min-w-0">
               <span class="w-6 text-center font-extrabold ${holidayName ? 'text-rose-400' : (isWeekend ? 'text-amber-400' : 'text-slate-300')}">${String(dayNum).padStart(2, '0')}</span>
               <span class="w-8 text-[11px] font-semibold ${holidayName ? 'text-rose-300' : (isWeekend ? 'text-amber-300/90' : 'text-slate-400')}">${wdShort}</span>
@@ -589,6 +735,7 @@
                   <option value="08-16" ${blk.diurnoMode === '08-16' ? 'selected' : ''}>08-16 (0h15m extra)</option>
                   <option value="08-18" ${blk.diurnoMode === '08-18' ? 'selected' : ''}>08-18 (2h15m extra)</option>
                   <option value="08-19" ${blk.diurnoMode === '08-19' ? 'selected' : ''}>08-19 (3h15m extra)</option>
+                  <option value="09-17" ${blk.diurnoMode === '09-17' ? 'selected' : ''}>09-17 (0h00 extra)</option>
                 </select>
               </div>
             ` : ''}
@@ -631,7 +778,7 @@
       }).join('');
 
       return `
-        <div class="bg-slate-900 border ${dObj.hasCustomEdit ? 'border-amber-500/50' : 'border-slate-800'} rounded-2xl p-3 space-y-2">
+        <div data-day-iso="${dObj.dateISO}" class="bg-slate-900 border ${dObj.hasCustomEdit ? 'border-amber-500/50' : 'border-slate-800'} rounded-2xl p-3 space-y-2 transition">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <span class="w-7 h-7 rounded-lg bg-slate-800 flex items-center justify-center text-xs font-extrabold ${holidayName ? 'text-rose-400' : (isWeekend ? 'text-amber-400' : 'text-white')}">
@@ -661,18 +808,28 @@
     }).join('');
 
     container.innerHTML = `
-      <!-- Cabeçalho de Seleção do Elemento e Totais Mensais -->
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 mb-3 space-y-3">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div class="flex items-center gap-2 flex-1 min-w-0">
-            <button id="btnBackToSummary" type="button" class="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 shrink-0">
-              ← Lista
-            </button>
-            <select id="detailElementSelect" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-extrabold text-white focus:outline-none focus:border-sky-500">
-              ${elOptionsHtml}
-            </select>
+            ${viewAll ? `
+              <button id="btnBackToSummary" type="button" class="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 shrink-0">
+                ← Lista
+              </button>
+              <select id="detailElementSelect" class="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-extrabold text-white focus:outline-none focus:border-sky-500">
+                ${elOptionsHtml}
+              </select>
+            ` : `
+              <div class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs sm:text-sm font-extrabold text-white truncate flex-1">
+                ${escapeHtml(formatElementShortLabel(el))}${el.srh ? ` • SRH ${escapeHtml(el.srh)}` : ''}
+              </div>
+            `}
           </div>
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center gap-2 shrink-0 flex-wrap">
+            ${viewAll ? `
+              <button id="btnOpenDiurnosModalDetail" type="button" class="px-3 py-2 rounded-xl bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-200 font-extrabold text-xs transition flex items-center gap-1.5">
+                <span>☀️</span><span>Horário dos Diurnos</span>
+              </button>
+            ` : ''}
             <button id="btnExportSinglePdf" type="button" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow transition flex items-center gap-1.5">
               <span>📄</span><span>PDF Ficha Individual</span>
             </button>
@@ -700,12 +857,11 @@
 
         ${!canEdit ? `
           <div class="text-[11px] text-slate-300 bg-slate-800/70 border border-slate-700 rounded-xl px-3 py-2">
-            👁️ <strong>Modo de Leitura (Nível 3):</strong> Apenas o Administrador (Nível 1) e os Graduados de Serviço (Nível 2) podem alterar horários.
+            👁️ <strong>Nível 3 (Elemento):</strong> Visualização do seu mapa de horário, horas e horas extras (sem edição).
           </div>
         ` : ''}
       </div>
 
-      <!-- Lista Diária (Dias 01 a 31) -->
       <div class="space-y-2">
         ${daysCardsHtml}
       </div>
@@ -713,6 +869,7 @@
 
     document.getElementById('btnBackToSummary')?.addEventListener('click', () => {
       activeTab = 'summary';
+      applyRoleUI();
       renderTabsHeader();
       renderSummaryView();
     });
@@ -722,13 +879,19 @@
       renderElementDetailView();
     });
 
+    document.getElementById('btnOpenDiurnosModalDetail')?.addEventListener('click', () => {
+      renderDiurnosModalContent();
+      document.getElementById('diurnosScheduleModal')?.classList.remove('hidden');
+    });
+
     document.getElementById('btnExportSinglePdf')?.addEventListener('click', () => {
       const freshSum = HorasEPHoursEngine.computeMonthSummaryForElement(
         turnosReader,
         el.id,
         selectedYear,
         selectedMonth,
-        hoursState.overrides
+        hoursState.overrides,
+        hoursState.diurnoSchedules
       );
       HorasEPExports.exportSingleElementMonthPDF(el, freshSum);
     });
@@ -763,7 +926,6 @@
         sel.addEventListener('change', () => {
           const ov = ensureBlockOverride(sel.dataset.date, sel.dataset.block);
           ov.diurnoMode = sel.value;
-          // Ao mudar modalidade do Diurno, limpa customStart/customEnd anteriores para assumir os novos defeitos (07:45-16:00 / 18:00 / 19:00)
           delete ov.customStart;
           delete ov.customEnd;
           persistHoursStateAndSync(false);
@@ -797,19 +959,25 @@
     }
   }
 
-  /* ==================== VISTA 3: GESTÃO DE GRADUADOS DE SERVIÇO (NÍVEL 1 ADMIN) ==================== */
+  /* ==================== VISTA 3: GESTÃO DE NÍVEIS (NÍVEL 1 E NÍVEL 1a) ==================== */
 
   function renderGraduadosView() {
     const container = document.getElementById('viewGraduadosContainer');
-    if (!container || !isAdminLevel1()) return;
+    if (!container || !canManageRoles()) return;
 
+    const isAdmin = isAdminLevel1();
     const ordered = getOrderedElements().filter((e) => Number(e.level) !== 1);
+    const chefiaSet = new Set((hoursState.chefiaIds || []).map(Number));
     const gradSet = new Set((hoursState.graduadosIds || []).map(Number));
 
     const listHtml = ordered.map((el) => {
-      const isGrad = gradSet.has(Number(el.id));
+      const idNum = Number(el.id);
+      const isChefia = chefiaSet.has(idNum);
+      const isGrad = !isChefia && gradSet.has(idNum);
+      const curRole = isChefia ? '1a' : (isGrad ? '2' : '3');
+
       return `
-        <label class="flex items-center justify-between gap-3 p-3 rounded-xl border cursor-pointer transition ${isGrad ? 'bg-sky-950/40 border-sky-500/60' : 'bg-slate-900 border-slate-800 hover:bg-slate-800/70'}">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl border bg-slate-950/90 border-slate-800">
           <div class="min-w-0">
             <div class="text-xs sm:text-sm font-bold text-white truncate">${escapeHtml(formatElementShortLabel(el))}</div>
             <div class="text-[11px] text-slate-400">
@@ -817,22 +985,25 @@
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${isGrad ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40' : 'bg-slate-800 text-slate-400'}">
-              ${isGrad ? 'Nível 2 (Graduado)' : 'Nível 3 (Leitura)'}
-            </span>
-            <input type="checkbox" data-el-id="${el.id}" ${isGrad ? 'checked' : ''}
-              class="chk-graduado-role w-4 h-4 rounded accent-sky-500 cursor-pointer" />
+            ${getRoleBadgeHTML(curRole)}
+            <select data-el-id="${idNum}" class="sel-user-role bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-sky-500">
+              <option value="1a" ${curRole === '1a' ? 'selected' : ''}>Nível 1a (Escalador/Chefia)</option>
+              <option value="2" ${curRole === '2' ? 'selected' : ''}>Nível 2 (Graduados)</option>
+              <option value="3" ${curRole === '3' ? 'selected' : ''}>Nível 3 (Elementos)</option>
+            </select>
           </div>
-        </label>
+        </div>
       `;
     }).join('');
 
     container.innerHTML = `
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
         <div>
-          <h3 class="text-sm sm:text-base font-extrabold text-white">Permissões — Graduados de Serviço (Nível 2)</h3>
+          <h3 class="text-sm sm:text-base font-extrabold text-white">Níveis de Acesso — 1a (Escalador/Chefia), 2 (Graduados) e 3 (Elementos)</h3>
           <p class="text-xs text-slate-400 mt-0.5">
-            Selecione os elementos que desempenham funções de <strong>Graduado de Serviço</strong>. Estes utilizadores terão acesso de <strong>Nível 2</strong> para editar as horas e horas extras de todos os elementos. Os restantes têm acesso de <strong>Nível 3 (apenas leitura)</strong>.
+            ${isAdmin
+              ? '<strong>Nível 1 (Administrador):</strong> acesso total, incluindo Ligação Google Drive e gestão dos níveis 1a, 2 e 3.'
+              : '<strong>Nível 1a (Escalador / Chefia):</strong> pode atribuir níveis <strong>1a</strong>, <strong>2</strong> e <strong>3</strong>. Sem acesso ao Nível 1 nem à Ligação Google Drive.'}
           </p>
         </div>
         <div class="space-y-2">
@@ -841,16 +1012,24 @@
       </div>
     `;
 
-    container.querySelectorAll('.chk-graduado-role').forEach((chk) => {
-      chk.addEventListener('change', () => {
-        const idNum = Number(chk.dataset.elId);
-        const set = new Set((hoursState.graduadosIds || []).map(Number));
-        if (chk.checked) set.add(idNum);
-        else set.delete(idNum);
-        hoursState.graduadosIds = Array.from(set);
+    container.querySelectorAll('.sel-user-role').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const idNum = Number(sel.dataset.elId);
+        const val = sel.value;
+        const cSet = new Set((hoursState.chefiaIds || []).map(Number));
+        const gSet = new Set((hoursState.graduadosIds || []).map(Number));
+
+        cSet.delete(idNum);
+        gSet.delete(idNum);
+
+        if (val === '1a') cSet.add(idNum);
+        else if (val === '2') gSet.add(idNum);
+
+        hoursState.chefiaIds = Array.from(cSet);
+        hoursState.graduadosIds = Array.from(gSet);
         persistHoursStateAndSync(true);
         renderGraduadosView();
-        showToast(chk.checked ? 'Elemento promovido a Nível 2 (Graduado de Serviço).' : 'Elemento definido como Nível 3 (Leitura).');
+        showToast('Nível de acesso atualizado.');
       });
     });
   }
@@ -884,7 +1063,7 @@
                 <td class="p-2.5 font-extrabold text-white">T0 (00-08)</td>
                 <td class="p-2.5 font-mono">00:00 – 08:00 (8h)</td>
                 <td class="p-2.5 font-mono">23:45 – 08:00 (0h15m)</td>
-                <td class="p-2.5 text-amber-300 font-bold">+1h00 (sem saída refeição)</td>
+                <td class="p-2.5 text-amber-300 font-bold">+1h00</td>
                 <td class="p-2.5 font-mono font-extrabold text-amber-300">1h15m</td>
               </tr>
               <tr>
@@ -905,14 +1084,7 @@
                 <td class="p-2.5 font-extrabold text-white">T3 (16-00)</td>
                 <td class="p-2.5 font-mono">16:00 – 00:00 (8h)</td>
                 <td class="p-2.5 font-mono">15:45 – 00:00 (0h15m)</td>
-                <td class="p-2.5 text-amber-300 font-bold">+1h00 (sem saída refeição)</td>
-                <td class="p-2.5 font-mono font-extrabold text-amber-300">1h15m</td>
-              </tr>
-              <tr class="bg-purple-950/20">
-                <td class="p-2.5 font-extrabold text-purple-200">T1 + T3 (Mesmo Dia)</td>
-                <td class="p-2.5 font-mono">8h + 8h (16h)</td>
-                <td class="p-2.5 font-mono">T1: 07:45–16:00 | T3: 16:00–00:00</td>
-                <td class="p-2.5 text-amber-300 font-bold">+1h00 no T3 (sem 15m dup.)</td>
+                <td class="p-2.5 text-amber-300 font-bold">+1h00</td>
                 <td class="p-2.5 font-mono font-extrabold text-amber-300">1h15m</td>
               </tr>
               <tr>
@@ -936,15 +1108,15 @@
                 <td class="p-2.5 text-slate-400">—</td>
                 <td class="p-2.5 font-mono font-extrabold text-amber-300">3h15m</td>
               </tr>
+              <tr>
+                <td class="p-2.5 font-extrabold text-emerald-300">Diurno (09-17)</td>
+                <td class="p-2.5 font-mono">09:00 – 17:00 (8h)</td>
+                <td class="p-2.5 font-mono">09:00 – 17:00 (0h00)</td>
+                <td class="p-2.5 text-slate-400">—</td>
+                <td class="p-2.5 font-mono font-extrabold text-slate-300">0h00</td>
+              </tr>
             </tbody>
           </table>
-        </div>
-
-        <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-1 text-xs text-slate-300">
-          <div class="font-bold text-white">Regras de Ajuste Manual:</div>
-          <div>• <strong>Entrada antecipada:</strong> Qualquer minuto antes da hora oficial de início do turno conta como hora extra.</div>
-          <div>• <strong>Entrada atrasada:</strong> Perde os 15 minutos extras anteriores à hora oficial de entrada, mas <strong>não retira</strong> horas extras restantes nem horas normais.</div>
-          <div>• <strong>Saída prolongada:</strong> Qualquer minuto após a hora oficial de saída soma como hora extra. Saída antecipada não retira extras acumuladas.</div>
         </div>
       </div>
     `;
@@ -1038,6 +1210,10 @@
       document.getElementById('loginOverlay')?.classList.remove('hidden');
     });
 
+    document.getElementById('btnGoToday')?.addEventListener('click', () => {
+      goToTodayDate();
+    });
+
     document.getElementById('btnManualSync')?.addEventListener('click', async () => {
       await syncAllFromDrive(true);
       renderAllViews();
@@ -1054,6 +1230,7 @@
     });
 
     document.getElementById('tabBtnSummary')?.addEventListener('click', () => {
+      if (!canViewAllElements()) return;
       activeTab = 'summary';
       renderAllViews();
     });
@@ -1062,6 +1239,7 @@
       renderAllViews();
     });
     document.getElementById('tabBtnGraduados')?.addEventListener('click', () => {
+      if (!canManageRoles()) return;
       activeTab = 'graduados';
       renderAllViews();
     });
@@ -1071,12 +1249,14 @@
     });
 
     document.getElementById('btnOpenScriptCfg')?.addEventListener('click', () => {
+      if (!hasDriveConfigAccess()) return;
       document.getElementById('scriptCfgModal')?.classList.remove('hidden');
     });
     document.getElementById('btnCloseScriptCfg')?.addEventListener('click', () => {
       document.getElementById('scriptCfgModal')?.classList.add('hidden');
     });
     document.getElementById('btnSaveScriptCfg')?.addEventListener('click', async () => {
+      if (!hasDriveConfigAccess()) return;
       const newUrl = (document.getElementById('cfgExecUrlInput')?.value || '').trim();
       const newSec = (document.getElementById('cfgSecretInput')?.value || '').trim();
       if (!newUrl || !newSec) {
@@ -1087,6 +1267,10 @@
       document.getElementById('scriptCfgModal')?.classList.add('hidden');
       await syncAllFromDrive(true);
       renderAllViews();
+    });
+
+    document.getElementById('btnCloseDiurnosModal')?.addEventListener('click', () => {
+      document.getElementById('diurnosScheduleModal')?.classList.add('hidden');
     });
   });
 })(window);

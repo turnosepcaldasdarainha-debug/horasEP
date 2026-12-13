@@ -1,4 +1,4 @@
-/* Horas EP — Sincronização com Google Apps Script (Leitura Turnos EP + Gravação Horas EP) (v1.0.0) */
+/* Horas EP — Sincronização com Google Apps Script (v1.1.0) */
 (function (global) {
   'use strict';
 
@@ -13,11 +13,7 @@
     try {
       const raw = localStorage.getItem(CFG_KEY);
       if (!raw) {
-        return {
-          execUrl: DEFAULT_APPS_SCRIPT_URL,
-          secret: DEFAULT_SECRET,
-          lastSyncAt: ''
-        };
+        return { execUrl: DEFAULT_APPS_SCRIPT_URL, secret: DEFAULT_SECRET, lastSyncAt: '' };
       }
       const p = JSON.parse(raw);
       return {
@@ -26,11 +22,7 @@
         lastSyncAt: String(p.lastSyncAt || '')
       };
     } catch (e) {
-      return {
-        execUrl: DEFAULT_APPS_SCRIPT_URL,
-        secret: DEFAULT_SECRET,
-        lastSyncAt: ''
-      };
+      return { execUrl: DEFAULT_APPS_SCRIPT_URL, secret: DEFAULT_SECRET, lastSyncAt: '' };
     }
   }
 
@@ -40,30 +32,39 @@
     } catch (e) {}
   }
 
+  function normalizeHoursPayload(p) {
+    const src = (p && typeof p === 'object') ? p : {};
+    const cleanDiurno = {};
+    if (src.diurnoSchedules && typeof src.diurnoSchedules === 'object') {
+      Object.keys(src.diurnoSchedules).forEach((k) => {
+        const v = String(src.diurnoSchedules[k] || '');
+        if (['08-16', '08-18', '08-19', '09-17'].includes(v)) {
+          cleanDiurno[Number(k)] = v;
+        }
+      });
+    }
+    return {
+      overrides: (src.overrides && typeof src.overrides === 'object') ? src.overrides : {},
+      graduadosIds: Array.isArray(src.graduadosIds) ? src.graduadosIds.map(Number).filter((n) => n > 0) : [],
+      chefiaIds: Array.isArray(src.chefiaIds) ? src.chefiaIds.map(Number).filter((n) => n > 0) : [],
+      diurnoSchedules: cleanDiurno,
+      _updatedAt: Number(src._updatedAt) || 0
+    };
+  }
+
   function loadLocalHoursState() {
     try {
       const raw = localStorage.getItem(LOCAL_HOURS_KEY);
-      if (!raw) {
-        return {
-          overrides: {},     // { "YYYY-MM-DD|elementId": { "T1_0": { customStart, customEnd, diurnoMode, disableMealBonus, note } } }
-          graduadosIds: [],  // [elementId, ...] — definido pelo Administrador (Nível 1) para Nível 2 (Graduados de Serviço)
-          _updatedAt: 0
-        };
-      }
-      const p = JSON.parse(raw);
-      return {
-        overrides: (p.overrides && typeof p.overrides === 'object') ? p.overrides : {},
-        graduadosIds: Array.isArray(p.graduadosIds) ? p.graduadosIds.map(Number).filter((n) => n > 0) : [],
-        _updatedAt: Number(p._updatedAt) || 0
-      };
+      if (!raw) return normalizeHoursPayload({});
+      return normalizeHoursPayload(JSON.parse(raw));
     } catch (e) {
-      return { overrides: {}, graduadosIds: [], _updatedAt: 0 };
+      return normalizeHoursPayload({});
     }
   }
 
   function saveLocalHoursState(hoursState) {
     try {
-      localStorage.setItem(LOCAL_HOURS_KEY, JSON.stringify(hoursState));
+      localStorage.setItem(LOCAL_HOURS_KEY, JSON.stringify(normalizeHoursPayload(hoursState)));
     } catch (e) {}
   }
 
@@ -117,7 +118,6 @@
     const cfg = loadCfg();
     const sep = cfg.execUrl.includes('?') ? '&' : '?';
 
-    // 1. Ler escalas_drive_data.json (Turnos EP — apenas leitura)
     const turnosUrl = `${cfg.execUrl}${sep}key=${encodeURIComponent(cfg.secret)}&_t=${Date.now()}`;
     const resTurnos = await fetch(turnosUrl, { method: 'GET', cache: 'no-store' });
     const rawTurnosText = await resTurnos.text();
@@ -136,7 +136,6 @@
       saveCachedTurnosState(turnosState);
     }
 
-    // 2. Tentar ler horas_ep_data.json (caso o Apps Script já tenha o suporte adicionado)
     let remoteHours = null;
     try {
       const hoursUrl = `${cfg.execUrl}${sep}action=getHours&key=${encodeURIComponent(cfg.secret)}&_t=${Date.now()}`;
@@ -144,15 +143,9 @@
       const rawHoursText = await resHours.text();
       const jsonHours = JSON.parse(rawHoursText);
       if (jsonHours && jsonHours.ok && jsonHours.hoursData && typeof jsonHours.hoursData === 'object') {
-        remoteHours = {
-          overrides: (jsonHours.hoursData.overrides && typeof jsonHours.hoursData.overrides === 'object') ? jsonHours.hoursData.overrides : {},
-          graduadosIds: Array.isArray(jsonHours.hoursData.graduadosIds) ? jsonHours.hoursData.graduadosIds.map(Number) : [],
-          _updatedAt: Number(jsonHours.hoursData._updatedAt) || 0
-        };
+        remoteHours = normalizeHoursPayload(jsonHours.hoursData);
       }
-    } catch (e) {
-      // Se o Apps Script ainda não tiver a ação getHours, mantém funcionamento normal com cache local
-    }
+    } catch (e) {}
 
     cfg.lastSyncAt = new Date().toLocaleString('pt-PT');
     saveCfg(cfg);
@@ -162,14 +155,14 @@
 
   async function pushHoursToDrive(hoursState) {
     const cfg = loadCfg();
+    const clean = normalizeHoursPayload(hoursState);
     const payload = {
       key: cfg.secret,
       secret: cfg.secret,
       action: 'saveHours',
       hoursData: {
-        overrides: hoursState.overrides || {},
-        graduadosIds: Array.isArray(hoursState.graduadosIds) ? hoursState.graduadosIds : [],
-        _updatedAt: Number(hoursState._updatedAt) || Date.now()
+        ...clean,
+        _updatedAt: Number(clean._updatedAt) || Date.now()
       }
     };
 
