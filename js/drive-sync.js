@@ -1,4 +1,4 @@
-/* Horas EP — Sincronização com Google Apps Script (v1.2.0) */
+/* Horas EP — Sincronização com Google Apps Script (v1.2.1) */
 (function (global) {
   'use strict';
 
@@ -38,8 +38,9 @@
     if (src.diurnoSchedules && typeof src.diurnoSchedules === 'object') {
       Object.keys(src.diurnoSchedules).forEach((k) => {
         const v = String(src.diurnoSchedules[k] || '');
-        if (['08-16', '08-18', '08-19', '09-17'].includes(v)) {
-          cleanDiurno[Number(k)] = v;
+        const idNum = Number(k);
+        if (Number.isFinite(idNum) && idNum > 0 && ['08-16', '08-18', '08-19', '09-17'].includes(v)) {
+          cleanDiurno[idNum] = v;
         }
       });
     }
@@ -156,7 +157,11 @@
       const rawHoursText = await resHours.text();
       const jsonHours = JSON.parse(rawHoursText);
       if (jsonHours && jsonHours.ok && jsonHours.hoursData && typeof jsonHours.hoursData === 'object') {
-        remoteHours = normalizeHoursPayload(jsonHours.hoursData);
+        const mergedRemote = {
+          ...jsonHours.hoursData,
+          _updatedAt: Number(jsonHours._updatedAt || jsonHours.hoursData._updatedAt || 0) || 0
+        };
+        remoteHours = normalizeHoursPayload(mergedRemote);
       }
     } catch (e) {
       if (jsonTurnos && jsonTurnos.hoursData && typeof jsonTurnos.hoursData === 'object') {
@@ -173,13 +178,14 @@
   async function pushHoursToDrive(hoursState) {
     const cfg = loadCfg();
     const clean = normalizeHoursPayload(hoursState);
+    const clientTs = Number(clean._updatedAt) || Date.now();
     const payload = {
       key: cfg.secret,
       secret: cfg.secret,
       action: 'saveHours',
       hoursData: {
         ...clean,
-        _updatedAt: Number(clean._updatedAt) || Date.now()
+        _updatedAt: clientTs
       }
     };
 
@@ -197,7 +203,13 @@
       if (json && json.ok && json.hoursSaved) {
         cfg.lastSyncAt = new Date().toLocaleString('pt-PT');
         saveCfg(cfg);
-        return { ok: true, remoteSaved: true };
+        const serverTs = Math.max(clientTs, Number(json._updatedAt || 0) || 0);
+        return {
+          ok: true,
+          remoteSaved: true,
+          updatedAt: serverTs,
+          hoursData: json.hoursData ? normalizeHoursPayload(json.hoursData) : null
+        };
       }
       return {
         ok: true,

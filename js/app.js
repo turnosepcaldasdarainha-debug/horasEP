@@ -1,4 +1,4 @@
-/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.2.0) */
+/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.2.1) */
 (function (global) {
   'use strict';
 
@@ -33,6 +33,7 @@
   let searchQuery = '';
   let sortMode = 'scaleNum';
   let saveTimer = null;
+  let inFlightSyncPromise = null;
 
   function showToast(msg) {
     const el = document.getElementById('toastMessage');
@@ -214,15 +215,33 @@
   }
 
   function persistHoursStateAndSync(immediate = false, onRemoteDone = null) {
-    hoursState._updatedAt = Date.now();
+    const nextTs = Math.max(Date.now(), (Number(hoursState._updatedAt) || 0) + 1);
+    hoursState._updatedAt = nextTs;
     HorasEPDriveSync.saveLocalHoursState(hoursState);
     clearTimeout(saveTimer);
-    const delay = immediate ? 50 : 900;
-    saveTimer = setTimeout(async () => {
-      const res = await HorasEPDriveSync.pushHoursToDrive(hoursState);
-      updateSyncStatusIndicator(res.remoteSaved ? 'synced' : 'local_only');
-      if (typeof onRemoteDone === 'function') onRemoteDone(res);
-    }, delay);
+    const delay = immediate ? 30 : 900;
+
+    return new Promise((resolve) => {
+      saveTimer = setTimeout(async () => {
+        const snapshotToSend = {
+          ...hoursState,
+          _updatedAt: nextTs
+        };
+        const res = await HorasEPDriveSync.pushHoursToDrive(snapshotToSend);
+        if (res && res.remoteSaved) {
+          const confirmedTs = Math.max(nextTs, Number(res.updatedAt || 0) || 0);
+          if (Number(hoursState._updatedAt || 0) <= confirmedTs) {
+            hoursState._updatedAt = confirmedTs;
+            HorasEPDriveSync.saveLocalHoursState(hoursState);
+          }
+          updateSyncStatusIndicator('synced');
+        } else {
+          updateSyncStatusIndicator(res && res.ok ? 'local_only' : 'offline');
+        }
+        if (typeof onRemoteDone === 'function') onRemoteDone(res);
+        resolve(res);
+      }, delay);
+    });
   }
 
   function updateSyncStatusIndicator(state) {
@@ -244,42 +263,69 @@
   }
 
   async function syncAllFromDrive(showFeedback = false) {
-    updateSyncStatusIndicator('syncing');
-    try {
-      const { turnosState: fetchedTurnos, remoteHours } = await HorasEPDriveSync.fetchTurnosAndHoursFromDrive();
-      if (fetchedTurnos) {
-        turnosState = fetchedTurnos;
-        turnosReader = HorasEPTurnosReader.createTurnosReader(turnosState);
-      }
-      if (remoteHours && Number(remoteHours._updatedAt || 0) >= Number(hoursState._updatedAt || 0)) {
-        hoursState = {
-          overrides: remoteHours.overrides || {},
-          graduadosIds: remoteHours.graduadosIds || [],
-          chefiaIds: remoteHours.chefiaIds || [],
-          diurnoSchedules: remoteHours.diurnoSchedules || {},
-          _updatedAt: remoteHours._updatedAt || 0
-        };
-        HorasEPDriveSync.saveLocalHoursState(hoursState);
-      }
-      if (currentUser && !currentUser.isGuest && turnosState) {
-        const me = (turnosState.elements || []).find((e) => Number(e.id) === Number(currentUser.id));
-        if (me) {
-          currentUser.roleLevel = resolveUserRoleLevel(me, false);
-        }
-      }
-      updateSyncStatusIndicator('synced');
-      if (showFeedback) showToast('✅ Escalas, trocas e horas atualizadas do Drive!');
-      return true;
-    } catch (err) {
-      const cached = HorasEPDriveSync.loadCachedTurnosState();
-      if (cached && !turnosState) {
-        turnosState = cached;
-        turnosReader = HorasEPTurnosReader.createTurnosReader(turnosState);
-      }
-      updateSyncStatusIndicator('offline');
-      if (showFeedback) showToast(`⚠️ Aviso Drive: ${err.message || err}`);
-      return Boolean(turnosState);
+    if (inFlightSyncPromise) {
+      return inFlightSyncPromise;
     }
+
+    inFlightSyncPromise = (async () => {
+      updateSyncStatusIndicator('syncing');
+      try {
+        const { turnosState: fetchedTurnos, remoteHours } = await HorasEPDriveSync.fetchTurnosAndHoursFromDrive();
+        if (fetchedTurnos) {
+          turnosState = fetchedTurnos;
+          turnosReader = HorasEPTurnosReader.createTurnosReader(turnosState);
+        }
+
+        const localTs = Number(hoursState._updatedAt || 0) || 0;
+        const remoteTs = Number((remoteHours && remoteHours._updatedAt) || 0) || 0;
+
+        if (remoteHours && remoteTs > localTs) {
+          hoursState = {
+            overrides: remoteHours.overrides || {},
+            graduadosIds: remoteHours.graduadosIds || [],
+            chefiaIds: remoteHours.chefiaIds || [],
+            diurnoSchedules: remoteHours.diurnoSchedules || {},
+            _updatedAt: remoteTs
+          };
+          HorasEPDriveSync.saveLocalHoursState(hoursState);
+          updateSyncStatusIndicator('synced');
+        } else if (localTs > remoteTs) {
+          const pushRes = await HorasEPDriveSync.pushHoursToDrive(hoursState);
+          if (pushRes && pushRes.remoteSaved) {
+            hoursState._updatedAt = Math.max(localTs, Number(pushRes.updatedAt || 0) || 0);
+            HorasEPDriveSync.saveLocalHoursState(hoursState);
+            updateSyncStatusIndicator('synced');
+          } else {
+            updateSyncStatusIndicator('local_only');
+          }
+        } else {
+          updateSyncStatusIndicator('synced');
+        }
+
+        if (currentUser && !currentUser.isGuest && turnosState) {
+          const me = (turnosState.elements || []).find((e) => Number(e.id) === Number(currentUser.id));
+          if (me) {
+            currentUser.roleLevel = resolveUserRoleLevel(me, false);
+          }
+        }
+
+        if (showFeedback) showToast('✅ Escalas, trocas e horas atualizadas do Drive!');
+        return true;
+      } catch (err) {
+        const cached = HorasEPDriveSync.loadCachedTurnosState();
+        if (cached && !turnosState) {
+          turnosState = cached;
+          turnosReader = HorasEPTurnosReader.createTurnosReader(turnosState);
+        }
+        updateSyncStatusIndicator('offline');
+        if (showFeedback) showToast(`⚠️ Aviso Drive: ${err.message || err}`);
+        return Boolean(turnosState);
+      } finally {
+        inFlightSyncPromise = null;
+      }
+    })();
+
+    return inFlightSyncPromise;
   }
 
   function getDiurnoScheduledElements() {
@@ -449,15 +495,19 @@
     }).join('');
 
     listEl.querySelectorAll('.sel-diurno-habitual').forEach((sel) => {
-      sel.addEventListener('change', () => {
+      sel.addEventListener('change', async () => {
         if (!canManageDiurnos()) return;
         const elId = Number(sel.dataset.elId);
         if (!hoursState.diurnoSchedules) hoursState.diurnoSchedules = {};
         hoursState.diurnoSchedules[elId] = sel.value;
-        persistHoursStateAndSync(true);
         renderDiurnosModalContent();
         renderAllViews();
-        showToast('Horário habitual de Diurno atualizado.');
+        const res = await persistHoursStateAndSync(true);
+        if (res && res.remoteSaved) {
+          showToast('☁️ Horário habitual de Diurno guardado no Drive.');
+        } else {
+          showToast('💾 Horário de Diurno guardado localmente.');
+        }
       });
     });
   }
@@ -1047,7 +1097,7 @@
     `;
 
     container.querySelectorAll('.sel-user-role').forEach((sel) => {
-      sel.addEventListener('change', () => {
+      sel.addEventListener('change', async () => {
         if (!canManageRoles()) return;
         const idNum = Number(sel.dataset.elId);
         const val = sel.value;
@@ -1063,14 +1113,13 @@
         hoursState.chefiaIds = Array.from(cSet);
         hoursState.graduadosIds = Array.from(gSet);
 
-        persistHoursStateAndSync(true, (res) => {
-          if (res && res.remoteSaved) {
-            showToast('☁️ Nível guardado no Drive!');
-          } else {
-            showToast('💾 Guardado localmente (Drive pendente/não confirmado).');
-          }
-        });
         renderGraduadosView();
+        const res = await persistHoursStateAndSync(true);
+        if (res && res.remoteSaved) {
+          showToast('☁️ Nível guardado no Drive!');
+        } else {
+          showToast(`💾 Guardado localmente (${(res && res.error) || 'Drive pendente'}).`);
+        }
       });
     });
   }
@@ -1257,6 +1306,7 @@
 
     document.getElementById('btnManualSync')?.addEventListener('click', async () => {
       if (!canSyncManual()) return;
+      clearTimeout(saveTimer);
       await syncAllFromDrive(true);
       renderAllViews();
     });
