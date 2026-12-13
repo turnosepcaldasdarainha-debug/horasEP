@@ -1,11 +1,11 @@
 /* Service Worker — Horas EP v1.1.0 */
-const CACHE_NAME = 'horas-ep-cache-v1-1-0';
+const CACHE_NAME = 'horas-ep-cache-v1-1-1';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './HorasEP_Logo.jpg',
+  './HorasEP_Logo.png',
   './icon-192.png',
   './icon-512.png',
   './css/app.css',
