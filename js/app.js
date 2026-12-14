@@ -1,4 +1,4 @@
-/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.3.0) */
+/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.3.1) */
 (function (global) {
   'use strict';
 
@@ -359,7 +359,11 @@
     }
 
     const showRolesTab = canManageRoles();
-    document.getElementById('tabBtnGraduados')?.classList.toggle('hidden', !showRolesTab);
+    const tabRolesBtn = document.getElementById('tabBtnGraduados');
+    if (tabRolesBtn) {
+      tabRolesBtn.classList.toggle('hidden', !showRolesTab);
+      tabRolesBtn.style.display = showRolesTab ? '' : 'none';
+    }
     if (!showRolesTab) {
       document.getElementById('viewGraduadosContainer')?.classList.add('hidden');
       if (activeTab === 'graduados') {
@@ -367,7 +371,12 @@
       }
     }
 
-    document.getElementById('btnTopDiurnos')?.classList.toggle('hidden', !canManageDiurnos());
+    const showDiurnosBtn = canManageDiurnos();
+    const topDiurnosBtn = document.getElementById('btnTopDiurnos');
+    if (topDiurnosBtn) {
+      topDiurnosBtn.classList.toggle('hidden', !showDiurnosBtn);
+      topDiurnosBtn.style.display = showDiurnosBtn ? '' : 'none';
+    }
 
     const tabElBtn = document.getElementById('tabBtnElement');
     if (tabElBtn) {
@@ -413,12 +422,24 @@
       }
     });
 
+    const showRoles = canManageRoles();
+    const tabRolesBtn = document.getElementById('tabBtnGraduados');
+    if (tabRolesBtn) {
+      tabRolesBtn.classList.toggle('hidden', !showRoles);
+      tabRolesBtn.style.display = showRoles ? '' : 'none';
+    }
+
+    const showDiurnos = canManageDiurnos();
+    const topDiurnosBtn = document.getElementById('btnTopDiurnos');
+    if (topDiurnosBtn) {
+      topDiurnosBtn.classList.toggle('hidden', !showDiurnos);
+      topDiurnosBtn.style.display = showDiurnos ? '' : 'none';
+    }
+
     document.getElementById('tabBtnSummary')?.classList.toggle('hidden', !canViewAllElements());
-    document.getElementById('tabBtnGraduados')?.classList.toggle('hidden', !canManageRoles());
-    document.getElementById('btnTopDiurnos')?.classList.toggle('hidden', !canManageDiurnos());
     document.getElementById('viewSummaryContainer')?.classList.toggle('hidden', activeTab !== 'summary' || !canViewAllElements());
     document.getElementById('viewElementContainer')?.classList.toggle('hidden', activeTab !== 'element');
-    document.getElementById('viewGraduadosContainer')?.classList.toggle('hidden', activeTab !== 'graduados' || !canManageRoles());
+    document.getElementById('viewGraduadosContainer')?.classList.toggle('hidden', activeTab !== 'graduados' || !showRoles);
     document.getElementById('viewRulesContainer')?.classList.toggle('hidden', activeTab !== 'rules');
   }
 
@@ -568,7 +589,6 @@
 
     const formatHHMM = HorasEPHoursEngine.formatMinutesAsHHMM;
     const canEdit = canEditElementHours();
-    const showDiurnosBtn = canManageDiurnos();
 
     const tableRowsHtml = rowsData.length === 0
       ? `<tr><td colspan="8" class="py-8 text-center text-xs text-slate-400">Nenhum elemento encontrado para "${escapeHtml(searchQuery)}".</td></tr>`
@@ -608,7 +628,7 @@
           <div class="text-[10px] text-slate-400">${MONTH_NAMES[selectedMonth]} ${selectedYear}</div>
         </div>
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3">
-          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Horas Base</div>
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Horas Base (7h)</div>
           <div class="text-lg sm:text-xl font-extrabold font-mono text-slate-100 mt-0.5">${formatHHMM(grandBaseMin)}</div>
           <div class="text-[10px] text-slate-400">${grandDays} turnos de serviço</div>
         </div>
@@ -668,12 +688,6 @@
       </div>
     `;
 
-    document.getElementById('btnOpenDiurnosModal')?.addEventListener('click', () => {
-      if (!canManageDiurnos()) return;
-      renderDiurnosModalContent();
-      document.getElementById('diurnosScheduleModal')?.classList.remove('hidden');
-    });
-
     document.getElementById('summarySearchInput')?.addEventListener('input', (e) => {
       searchQuery = e.target.value;
       renderSummaryView();
@@ -695,7 +709,8 @@
         turnosReader,
         selectedYear,
         selectedMonth,
-        hoursState.overrides
+        hoursState.overrides,
+        hoursState.diurnoSchedules
       );
     });
 
@@ -705,7 +720,8 @@
         turnosReader,
         selectedYear,
         selectedMonth,
-        hoursState.overrides
+        hoursState.overrides,
+        hoursState.diurnoSchedules
       );
     });
 
@@ -751,7 +767,6 @@
     );
     const formatHHMM = HorasEPHoursEngine.formatMinutesAsHHMM;
     const canEdit = canEditElementHours();
-    const showDiurnosBtn = canManageDiurnos();
 
     const elOptionsHtml = ordered.map((item) =>
       `<option value="${item.id}" ${Number(item.id) === Number(el.id) ? 'selected' : ''}>${escapeHtml(formatElementShortLabel(item))}${item.srh ? ` (SRH ${item.srh})` : ''}</option>`
@@ -921,7 +936,7 @@
             <div class="text-base font-extrabold text-white mt-0.5">${mSum.workedDaysCount} dias</div>
           </div>
           <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5">
-            <div class="text-[10px] text-slate-400 font-bold uppercase">Horas Base</div>
+            <div class="text-[10px] text-slate-400 font-bold uppercase">Horas Base (7h)</div>
             <div class="text-base font-extrabold font-mono text-slate-100 mt-0.5">${formatHHMM(mSum.totalBaseMinutes)}</div>
           </div>
           <div class="bg-slate-950/90 border border-amber-500/40 rounded-xl p-2.5">
@@ -958,12 +973,6 @@
       if (!canViewAllElements()) return;
       selectedElementId = Number(e.target.value);
       renderElementDetailView();
-    });
-
-    document.getElementById('btnOpenDiurnosModalDetail')?.addEventListener('click', () => {
-      if (!canManageDiurnos()) return;
-      renderDiurnosModalContent();
-      document.getElementById('diurnosScheduleModal')?.classList.remove('hidden');
     });
 
     document.getElementById('btnExportSinglePdf')?.addEventListener('click', () => {
@@ -1132,7 +1141,7 @@
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4 text-xs sm:text-sm">
         <div>
           <h3 class="text-base font-extrabold text-white">Regras de Contabilização de Horas — Horas EP</h3>
-          <p class="text-xs text-slate-400 mt-0.5">Aplicadas automaticamente com base nas escalas e trocas autorizadas da Turnos EP. Todos os turnos têm <strong>7h00 de base</strong> (descontada 1h00 de refeição).</p>
+          <p class="text-xs text-slate-400 mt-0.5">Aplicadas automaticamente com base nas escalas e trocas autorizadas da Turnos EP. Todos os turnos (T0, T1, T2, T3 e Diurno) têm <strong>7h00 de base</strong> (descontada 1h00 de refeição).</p>
         </div>
 
         <div class="overflow-x-auto">

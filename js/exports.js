@@ -1,4 +1,4 @@
-/* Horas EP — Exportação Excel (.xlsx) e PDF (v1.0.0) */
+/* Horas EP — Exportação Excel (.xlsx) e PDF (v1.3.1) */
 (function (global) {
   'use strict';
 
@@ -12,19 +12,17 @@
     return global.HorasEPHoursEngine.formatMinutesAsHHMM(mins);
   }
 
-  function exportAllElementsMonthExcel(elements, turnosReader, year, monthIndex, overridesMap) {
+  function exportAllElementsMonthExcel(elements, turnosReader, year, monthIndex, overridesMap, diurnoScheduleMap) {
     if (typeof XLSX === 'undefined') {
       alert('Biblioteca Excel (SheetJS) ainda a carregar. Tente novamente dentro de instantes.');
       return;
     }
 
     const monthName = MONTH_NAMES[monthIndex];
-    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
 
-    // Folha 1: Resumo Mensal de Todos os Elementos
     const summaryRows = [
       [`MAPA MENSAL DE HORAS E HORAS EXTRAS — ${monthName.toUpperCase()} ${year}`],
-      ['Estabelecimento Prisional de Caldas da Rainha • Complemento Turnos EP'],
+      ['Estabelecimento Prisional de Caldas da Rainha • Complemento Turnos EP (Base 7h00/turno)'],
       [],
       ['Nº Escala', 'SRH', 'Nome', 'Categoria', 'Dias Serviço', 'Horas Base', 'Horas Extras', 'Total Horas', 'Dias Editados']
     ];
@@ -41,7 +39,8 @@
         el.id,
         year,
         monthIndex,
-        overridesMap
+        overridesMap,
+        diurnoScheduleMap
       );
 
       summaryRows.push([
@@ -123,7 +122,7 @@
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
     doc.text(
-      `Dias Serviço: ${mSum.workedDaysCount}   •   Horas Base: ${formatMinutesHHMM(mSum.totalBaseMinutes)}   •   Horas Extras: ${formatMinutesHHMM(mSum.totalExtraMinutes)}   •   Total Geral: ${formatMinutesHHMM(mSum.totalAllMinutes)}`,
+      `Dias Serviço: ${mSum.workedDaysCount}   •   Horas Base (7h): ${formatMinutesHHMM(mSum.totalBaseMinutes)}   •   Horas Extras: ${formatMinutesHHMM(mSum.totalExtraMinutes)}   •   Total Geral: ${formatMinutesHHMM(mSum.totalAllMinutes)}`,
       14,
       27
     );
@@ -184,7 +183,7 @@
     doc.save(`Horas_${safeName}_${monthName}_${mSum.year}.pdf`);
   }
 
-  function exportAllElementsSummaryPDF(elements, turnosReader, year, monthIndex, overridesMap) {
+  function exportAllElementsSummaryPDF(elements, turnosReader, year, monthIndex, overridesMap, diurnoScheduleMap) {
     if (!window.jspdf || !window.jspdf.jsPDF) {
       alert('Biblioteca PDF ainda a carregar. Tente novamente dentro de instantes.');
       return;
@@ -199,7 +198,7 @@
     doc.text(`Resumo Geral de Horas e Horas Extras — ${monthName} ${year}`, 14, 15);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
-    doc.text(`Estabelecimento Prisional de Caldas da Rainha • Total Elementos: ${elements.length}`, 14, 21);
+    doc.text(`Estabelecimento Prisional de Caldas da Rainha • Base 7h00/turno • Elementos: ${elements.length}`, 14, 21);
 
     let y = 29;
     const drawHeader = (yPos) => {
@@ -235,7 +234,8 @@
         el.id,
         year,
         monthIndex,
-        overridesMap
+        overridesMap,
+        diurnoScheduleMap
       );
       grandBase += mSum.totalBaseMinutes;
       grandExtra += mSum.totalExtraMinutes;

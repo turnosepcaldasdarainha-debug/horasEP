@@ -1,5 +1,5 @@
-/* Service Worker — Horas EP v1.3.0 */
-const CACHE_NAME = 'horas-ep-cache-v1-3-0';
+/* Service Worker — Horas EP v1.3.1 */
+const CACHE_NAME = 'horas-ep-cache-v1-3-1';
 
 const CORE_ASSETS = [
   './',
