@@ -7,7 +7,7 @@
   const LOCAL_TURNOS_CACHE_KEY = 'horas_ep_turnos_cache_v1';
 
   const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyhES5vW4NKia7WdY8czF-CadZiViqZSixm0RKBe46JwwqKgPQoWurJjHHX2GfEov4pUA/exec';
-  const DEFAULT_SECRET = '';
+  const DEFAULT_SECRET = 'k9mP2vL8xQ4nR7zT1wY6jH3';
 
   function loadCfg() {
     try {
@@ -18,7 +18,7 @@
       const p = JSON.parse(raw);
       return {
         execUrl: String(p.execUrl || DEFAULT_APPS_SCRIPT_URL).trim() || DEFAULT_APPS_SCRIPT_URL,
-        secret: String(p.secret || DEFAULT_SECRET).trim(),
+        secret: String(p.secret || DEFAULT_SECRET).trim() || DEFAULT_SECRET,
         lastSyncAt: String(p.lastSyncAt || '')
       };
     } catch (e) {
