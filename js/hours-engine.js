@@ -1,4 +1,4 @@
-/* Horas EP — Motor de Cálculo de Horas Normais e Extras (v1.1.0) */
+/* Horas EP — Motor de Cálculo de Horas Normais e Extras (v1.3.0) */
 (function (global) {
   'use strict';
 
@@ -11,7 +11,7 @@
       defaultStart: '23:45',
       defaultEnd: '08:00',
       mealBonusMin: 60,
-      baseDurationMin: 480
+      baseDurationMin: 420
     },
     T1: {
       code: 'T1',
@@ -21,7 +21,7 @@
       defaultStart: '07:45',
       defaultEnd: '16:00',
       mealBonusMin: 0,
-      baseDurationMin: 480
+      baseDurationMin: 420
     },
     T2: {
       code: 'T2',
@@ -31,7 +31,7 @@
       defaultStart: '07:45',
       defaultEnd: '19:00',
       mealBonusMin: 0,
-      baseDurationMin: 480
+      baseDurationMin: 420
     },
     T3: {
       code: 'T3',
@@ -41,7 +41,7 @@
       defaultStart: '15:45',
       defaultEnd: '00:00',
       mealBonusMin: 60,
-      baseDurationMin: 480
+      baseDurationMin: 420
     },
     DIURNO: {
       code: 'DIURNO',
@@ -51,7 +51,7 @@
       defaultStart: '07:45',
       defaultEnd: '16:00',
       mealBonusMin: 0,
-      baseDurationMin: 480,
+      baseDurationMin: 420,
       modes: {
         '08-16': {
           label: 'Diurno (08-16)',

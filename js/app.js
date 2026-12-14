@@ -1,4 +1,4 @@
-/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.2.1) */
+/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.3.0) */
 (function (global) {
   'use strict';
 
@@ -358,10 +358,16 @@
       document.getElementById('scriptCfgModal')?.classList.add('hidden');
     }
 
-    document.getElementById('tabBtnGraduados')?.classList.toggle('hidden', !canManageRoles());
-    if (!canManageRoles() && activeTab === 'graduados') {
-      activeTab = canViewAllElements() ? 'summary' : 'element';
+    const showRolesTab = canManageRoles();
+    document.getElementById('tabBtnGraduados')?.classList.toggle('hidden', !showRolesTab);
+    if (!showRolesTab) {
+      document.getElementById('viewGraduadosContainer')?.classList.add('hidden');
+      if (activeTab === 'graduados') {
+        activeTab = canViewAllElements() ? 'summary' : 'element';
+      }
     }
+
+    document.getElementById('btnTopDiurnos')?.classList.toggle('hidden', !canManageDiurnos());
 
     const tabElBtn = document.getElementById('tabBtnElement');
     if (tabElBtn) {
@@ -408,6 +414,8 @@
     });
 
     document.getElementById('tabBtnSummary')?.classList.toggle('hidden', !canViewAllElements());
+    document.getElementById('tabBtnGraduados')?.classList.toggle('hidden', !canManageRoles());
+    document.getElementById('btnTopDiurnos')?.classList.toggle('hidden', !canManageDiurnos());
     document.getElementById('viewSummaryContainer')?.classList.toggle('hidden', activeTab !== 'summary' || !canViewAllElements());
     document.getElementById('viewElementContainer')?.classList.toggle('hidden', activeTab !== 'element');
     document.getElementById('viewGraduadosContainer')?.classList.toggle('hidden', activeTab !== 'graduados' || !canManageRoles());
@@ -628,11 +636,6 @@
         </div>
 
         <div class="flex items-center gap-2 shrink-0 flex-wrap">
-          ${showDiurnosBtn ? `
-            <button id="btnOpenDiurnosModal" type="button" class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
-              <span>☀️</span><span>Horário dos Diurnos</span>
-            </button>
-          ` : ''}
           <button id="btnExportExcelMonth" type="button" class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
             <span>📊</span><span>Excel (.xlsx)</span>
           </button>
@@ -906,11 +909,6 @@
             `}
           </div>
           <div class="flex items-center gap-2 shrink-0 flex-wrap">
-            ${showDiurnosBtn ? `
-              <button id="btnOpenDiurnosModalDetail" type="button" class="px-3 py-2 rounded-xl bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-200 font-extrabold text-xs transition flex items-center gap-1.5">
-                <span>☀️</span><span>Horário dos Diurnos</span>
-              </button>
-            ` : ''}
             <button id="btnExportSinglePdf" type="button" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow transition flex items-center gap-1.5">
               <span>📄</span><span>PDF Ficha Individual</span>
             </button>
@@ -1134,7 +1132,7 @@
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4 text-xs sm:text-sm">
         <div>
           <h3 class="text-base font-extrabold text-white">Regras de Contabilização de Horas — Horas EP</h3>
-          <p class="text-xs text-slate-400 mt-0.5">Aplicadas automaticamente com base nas escalas e trocas autorizadas da Turnos EP.</p>
+          <p class="text-xs text-slate-400 mt-0.5">Aplicadas automaticamente com base nas escalas e trocas autorizadas da Turnos EP. Todos os turnos têm <strong>7h00 de base</strong> (descontada 1h00 de refeição).</p>
         </div>
 
         <div class="overflow-x-auto">
@@ -1142,7 +1140,7 @@
             <thead>
               <tr class="bg-slate-950 border-b border-slate-800 text-slate-300">
                 <th class="p-2.5">Turno / Modalidade</th>
-                <th class="p-2.5">Base Normal</th>
+                <th class="p-2.5">Base Normal (-1h ref.)</th>
                 <th class="p-2.5">Defeito Entrada/Saída</th>
                 <th class="p-2.5">Bónus Refeição</th>
                 <th class="p-2.5 text-amber-300">Extra por Defeito</th>
@@ -1151,56 +1149,56 @@
             <tbody class="divide-y divide-slate-800">
               <tr>
                 <td class="p-2.5 font-extrabold text-white">T0 (00-08)</td>
-                <td class="p-2.5 font-mono">00:00 – 08:00 (8h)</td>
+                <td class="p-2.5 font-mono">00:00 – 08:00 (7h)</td>
                 <td class="p-2.5 font-mono">23:45 – 08:00 (0h15m)</td>
                 <td class="p-2.5 text-amber-300 font-bold">+1h00</td>
                 <td class="p-2.5 font-mono font-extrabold text-amber-300">1h15m</td>
               </tr>
               <tr>
                 <td class="p-2.5 font-extrabold text-white">T1 (08-16)</td>
-                <td class="p-2.5 font-mono">08:00 – 16:00 (8h)</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (7h)</td>
                 <td class="p-2.5 font-mono">07:45 – 16:00 (0h15m)</td>
                 <td class="p-2.5 text-slate-400">—</td>
                 <td class="p-2.5 font-mono font-extrabold text-amber-300">0h15m</td>
               </tr>
               <tr>
                 <td class="p-2.5 font-extrabold text-white">T2 (08-19)</td>
-                <td class="p-2.5 font-mono">08:00 – 16:00 (8h)</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (7h)</td>
                 <td class="p-2.5 font-mono">07:45 – 19:00 (0h15m + 3h00)</td>
                 <td class="p-2.5 text-slate-400">—</td>
                 <td class="p-2.5 font-mono font-extrabold text-amber-300">3h15m</td>
               </tr>
               <tr>
                 <td class="p-2.5 font-extrabold text-white">T3 (16-00)</td>
-                <td class="p-2.5 font-mono">16:00 – 00:00 (8h)</td>
+                <td class="p-2.5 font-mono">16:00 – 00:00 (7h)</td>
                 <td class="p-2.5 font-mono">15:45 – 00:00 (0h15m)</td>
                 <td class="p-2.5 text-amber-300 font-bold">+1h00</td>
                 <td class="p-2.5 font-mono font-extrabold text-amber-300">1h15m</td>
               </tr>
               <tr>
                 <td class="p-2.5 font-extrabold text-sky-300">Diurno (08-16)</td>
-                <td class="p-2.5 font-mono">08:00 – 16:00 (8h)</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (7h)</td>
                 <td class="p-2.5 font-mono">07:45 – 16:00 (0h15m)</td>
                 <td class="p-2.5 text-slate-400">—</td>
                 <td class="p-2.5 font-mono font-extrabold text-amber-300">0h15m</td>
               </tr>
               <tr>
                 <td class="p-2.5 font-extrabold text-sky-300">Diurno (08-18)</td>
-                <td class="p-2.5 font-mono">08:00 – 16:00 (8h)</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (7h)</td>
                 <td class="p-2.5 font-mono">07:45 – 18:00 (0h15m + 2h00)</td>
                 <td class="p-2.5 text-slate-400">—</td>
                 <td class="p-2.5 font-mono font-extrabold text-amber-300">2h15m</td>
               </tr>
               <tr>
                 <td class="p-2.5 font-extrabold text-sky-300">Diurno (08-19)</td>
-                <td class="p-2.5 font-mono">08:00 – 16:00 (8h)</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (7h)</td>
                 <td class="p-2.5 font-mono">07:45 – 19:00 (0h15m + 3h00)</td>
                 <td class="p-2.5 text-slate-400">—</td>
                 <td class="p-2.5 font-mono font-extrabold text-amber-300">3h15m</td>
               </tr>
               <tr>
                 <td class="p-2.5 font-extrabold text-emerald-300">Diurno (09-17)</td>
-                <td class="p-2.5 font-mono">09:00 – 17:00 (8h)</td>
+                <td class="p-2.5 font-mono">09:00 – 17:00 (7h)</td>
                 <td class="p-2.5 font-mono">09:00 – 17:00 (0h00)</td>
                 <td class="p-2.5 text-slate-400">—</td>
                 <td class="p-2.5 font-mono font-extrabold text-slate-300">0h00</td>
@@ -1359,6 +1357,12 @@
       document.getElementById('scriptCfgModal')?.classList.add('hidden');
       await syncAllFromDrive(true);
       renderAllViews();
+    });
+
+    document.getElementById('btnTopDiurnos')?.addEventListener('click', () => {
+      if (!canManageDiurnos()) return;
+      renderDiurnosModalContent();
+      document.getElementById('diurnosScheduleModal')?.classList.remove('hidden');
     });
 
     document.getElementById('btnCloseDiurnosModal')?.addEventListener('click', () => {
