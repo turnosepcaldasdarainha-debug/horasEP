@@ -1,4 +1,4 @@
-/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.3.1) */
+/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.3.2) */
 (function (global) {
   'use strict';
 
@@ -20,8 +20,8 @@
     FLT: { bg: '#991b1b', text: '#ffffff', border: '#7f1d1d' }
   };
 
-  let turnosState = null;
-  let turnosReader = null;
+  let turnosState = HorasEPDriveSync.loadCachedTurnosState();
+  let turnosReader = turnosState ? HorasEPTurnosReader.createTurnosReader(turnosState) : null;
   let hoursState = HorasEPDriveSync.loadLocalHoursState();
   let currentUser = null; // roleLevel: '1' | '1a' | '2' | '3'
 
@@ -83,13 +83,6 @@
     return `${nr}${getFirstAndLastName(el.name)}`;
   }
 
-  /**
-   * 4 Níveis:
-   * - '1'  (Administrador): acesso a tudo
-   * - '1a' (Escalador / Chefia): acesso a tudo excepto roda das definições
-   * - '2'  (Graduados): ver/editar todos, Horário dos Diurnos, Resumo Mensal, Sync, Regras de Horas, Hoje, Mês, Ano, PDF Ficha Individual (sem definições nem Níveis de Acesso)
-   * - '3'  (Elementos): só "Ver" (separador "Ver") do próprio, Regras de Horas, Hoje, Mês, Ano, PDF Ficha Individual (sem Diurnos, Resumo Mensal, Níveis de Acesso, Sync, definições)
-   */
   function resolveUserRoleLevel(account, isGuestAccount) {
     if (isGuestAccount) return '3';
     if (Number(account.level) === 1) return '1';
@@ -310,7 +303,7 @@
         }
 
         if (showFeedback) showToast('✅ Escalas, trocas e horas atualizadas do Drive!');
-        return true;
+        return { ok: true, error: '' };
       } catch (err) {
         const cached = HorasEPDriveSync.loadCachedTurnosState();
         if (cached && !turnosState) {
@@ -318,8 +311,9 @@
           turnosReader = HorasEPTurnosReader.createTurnosReader(turnosState);
         }
         updateSyncStatusIndicator('offline');
-        if (showFeedback) showToast(`⚠️ Aviso Drive: ${err.message || err}`);
-        return Boolean(turnosState);
+        const errMsg = err && err.message ? err.message : String(err);
+        if (showFeedback) showToast(`⚠️ Aviso Drive: ${errMsg}`);
+        return { ok: Boolean(turnosState), error: errMsg, offlineFallback: Boolean(turnosState) };
       } finally {
         inFlightSyncPromise = null;
       }
@@ -481,8 +475,6 @@
     showToast(`Hoje: ${String(today.getDate()).padStart(2, '0')}/${String(selectedMonth + 1).padStart(2, '0')}/${selectedYear}`);
   }
 
-  /* ==================== MODAL "HORÁRIO DOS DIURNOS" ==================== */
-
   function renderDiurnosModalContent() {
     const listEl = document.getElementById('diurnosElementsList');
     if (!listEl) return;
@@ -540,8 +532,6 @@
       });
     });
   }
-
-  /* ==================== VISTA 1: RESUMO MENSAL GERAL ==================== */
 
   function renderSummaryView() {
     const container = document.getElementById('viewSummaryContainer');
@@ -735,8 +725,6 @@
       });
     });
   }
-
-  /* ==================== VISTA 2: FICHA DIÁRIA DO ELEMENTO ==================== */
 
   function renderElementDetailView() {
     const container = document.getElementById('viewElementContainer');
@@ -1050,8 +1038,6 @@
     }
   }
 
-  /* ==================== VISTA 3: GESTÃO DE NÍVEIS (NÍVEL 1 E NÍVEL 1a) ==================== */
-
   function renderGraduadosView() {
     const container = document.getElementById('viewGraduadosContainer');
     if (!container || !canManageRoles()) return;
@@ -1130,8 +1116,6 @@
       });
     });
   }
-
-  /* ==================== VISTA 4: TABELA DE REGRAS ==================== */
 
   function renderRulesView() {
     const container = document.getElementById('viewRulesContainer');
@@ -1229,8 +1213,6 @@
     else if (activeTab === 'rules') renderRulesView();
   }
 
-  /* ==================== LOGIN & ARRANQUE ==================== */
-
   function handleLoginSubmit() {
     const email = (document.getElementById('loginEmailInput')?.value || '').trim().toLowerCase();
     const pass = document.getElementById('loginPasswordInput')?.value || '';
@@ -1245,7 +1227,7 @@
     };
 
     if (!email) return showErr('Introduza o seu email.');
-    if (!turnosState) return showErr('Os dados do Drive ainda não foram carregados. Clique em "Sincronizar".');
+    if (!turnosState) return showErr('Os dados do Drive ainda não foram carregados. Verifique a APP_SECRET ou clique em "Sincronizar".');
 
     const el = (turnosState.elements || []).find((e) => String(e.email || '').trim().toLowerCase() === email);
     const guest = !el ? (turnosState.guests || []).find((g) => String(g.email || '').trim().toLowerCase() === email) : null;
@@ -1280,13 +1262,25 @@
     if (secInp) secInp.value = cfg.secret;
 
     const statusBanner = document.getElementById('loginSyncStatusText');
-    if (statusBanner) statusBanner.textContent = '⏳ A ler escalas e trocas da Turnos EP no Drive...';
-
-    const ok = await syncAllFromDrive(false);
-    if (statusBanner) {
-      statusBanner.textContent = ok
-        ? '✅ Dados da Turnos EP sincronizados! Pode iniciar sessão.'
-        : '⚠️ Sem ligação ao Drive. A usar dados em cache.';
+    if (!cfg.secret) {
+      if (statusBanner) {
+        statusBanner.textContent = turnosState
+          ? '⚠️ Chave secreta (APP_SECRET) não definida. A usar cache local; configure em ⚙️ se precisar sincronizar.'
+          : '⚠️ Chave secreta (APP_SECRET) em falta. Clique em ⚙️ para configurar a ligação ao Apps Script.';
+      }
+      updateSyncStatusIndicator(turnosState ? 'local_only' : 'offline');
+    } else {
+      if (statusBanner) statusBanner.textContent = '⏳ A ler escalas e trocas da Turnos EP no Drive...';
+      const syncRes = await syncAllFromDrive(false);
+      if (statusBanner) {
+        if (syncRes && syncRes.ok && !syncRes.offlineFallback) {
+          statusBanner.textContent = '✅ Dados da Turnos EP sincronizados! Pode iniciar sessão.';
+        } else if (turnosState) {
+          statusBanner.textContent = `⚠️ Ligação ao Drive indisponível (${syncRes.error || 'offline'}). A usar dados em cache.`;
+        } else {
+          statusBanner.textContent = `⚠️ Falha ao ler do Drive: ${syncRes.error || 'verifique a APP_SECRET e o URL /exec'}.`;
+        }
+      }
     }
 
     if (restoreSavedSession()) {
@@ -1349,6 +1343,9 @@
 
     document.getElementById('btnOpenScriptCfg')?.addEventListener('click', () => {
       if (!hasDriveConfigAccess()) return;
+      const curCfg = HorasEPDriveSync.loadCfg();
+      if (urlInp) urlInp.value = curCfg.execUrl;
+      if (secInp) secInp.value = curCfg.secret;
       document.getElementById('scriptCfgModal')?.classList.remove('hidden');
     });
     document.getElementById('btnCloseScriptCfg')?.addEventListener('click', () => {
@@ -1364,7 +1361,12 @@
       }
       HorasEPDriveSync.saveCfg({ execUrl: newUrl, secret: newSec, lastSyncAt: '' });
       document.getElementById('scriptCfgModal')?.classList.add('hidden');
-      await syncAllFromDrive(true);
+      const res = await syncAllFromDrive(true);
+      if (statusBanner) {
+        statusBanner.textContent = (res && res.ok && !res.offlineFallback)
+          ? '✅ Dados da Turnos EP sincronizados! Pode iniciar sessão.'
+          : `⚠️ Aviso Drive: ${(res && res.error) || 'verifique a ligação'}`;
+      }
       renderAllViews();
     });
 

@@ -1,4 +1,4 @@
-/* Horas EP — Sincronização com Google Apps Script (v1.2.1) */
+/* Horas EP — Sincronização com Google Apps Script (v1.3.2) */
 (function (global) {
   'use strict';
 
@@ -7,7 +7,7 @@
   const LOCAL_TURNOS_CACHE_KEY = 'horas_ep_turnos_cache_v1';
 
   const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyhES5vW4NKia7WdY8czF-CadZiViqZSixm0RKBe46JwwqKgPQoWurJjHHX2GfEov4pUA/exec';
-  const DEFAULT_SECRET = 'k9mP2vL8xQ4nR7zT1wY6jH3';
+  const DEFAULT_SECRET = '';
 
   function loadCfg() {
     try {
@@ -18,7 +18,7 @@
       const p = JSON.parse(raw);
       return {
         execUrl: String(p.execUrl || DEFAULT_APPS_SCRIPT_URL).trim() || DEFAULT_APPS_SCRIPT_URL,
-        secret: String(p.secret || DEFAULT_SECRET).trim() || DEFAULT_SECRET,
+        secret: String(p.secret || DEFAULT_SECRET).trim(),
         lastSyncAt: String(p.lastSyncAt || '')
       };
     } catch (e) {
@@ -128,22 +128,41 @@
     };
   }
 
+  async function postJsonAction(execUrl, payloadObj) {
+    const res = await fetch(execUrl, {
+      method: 'POST',
+      mode: 'cors',
+      redirect: 'follow',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payloadObj)
+    });
+
+    const rawText = await res.text();
+    let json = null;
+    try {
+      json = rawText ? JSON.parse(rawText) : null;
+    } catch (e) {
+      throw new Error(`Resposta inválida do Apps Script (HTTP ${res.status})`);
+    }
+
+    if (!res.ok || !json || json.ok === false) {
+      throw new Error((json && json.error) || `Erro HTTP ${res.status}`);
+    }
+    return json;
+  }
+
   async function fetchTurnosAndHoursFromDrive() {
     const cfg = loadCfg();
-    const sep = cfg.execUrl.includes('?') ? '&' : '?';
+    if (!cfg.execUrl || !cfg.secret) {
+      throw new Error('Chave secreta (APP_SECRET) não configurada.');
+    }
 
-    const turnosUrl = `${cfg.execUrl}${sep}key=${encodeURIComponent(cfg.secret)}&_t=${Date.now()}`;
-    const resTurnos = await fetch(turnosUrl, { method: 'GET', cache: 'no-store' });
-    const rawTurnosText = await resTurnos.text();
-    let jsonTurnos = null;
-    try {
-      jsonTurnos = JSON.parse(rawTurnosText);
-    } catch (e) {
-      throw new Error(`Resposta inválida do Apps Script (HTTP ${resTurnos.status})`);
-    }
-    if (!resTurnos.ok || !jsonTurnos || jsonTurnos.ok === false) {
-      throw new Error((jsonTurnos && jsonTurnos.error) || `Erro HTTP ${resTurnos.status}`);
-    }
+    const jsonTurnos = await postJsonAction(cfg.execUrl, {
+      key: cfg.secret,
+      secret: cfg.secret,
+      action: 'load_data'
+    });
 
     const turnosState = extractTurnosStateFromResponse(jsonTurnos);
     if (turnosState) {
@@ -152,16 +171,16 @@
 
     let remoteHours = null;
     try {
-      const hoursUrl = `${cfg.execUrl}${sep}action=getHours&key=${encodeURIComponent(cfg.secret)}&_t=${Date.now()}`;
-      const resHours = await fetch(hoursUrl, { method: 'GET', cache: 'no-store' });
-      const rawHoursText = await resHours.text();
-      const jsonHours = JSON.parse(rawHoursText);
-      if (jsonHours && jsonHours.ok && jsonHours.hoursData && typeof jsonHours.hoursData === 'object') {
-        const mergedRemote = {
+      const jsonHours = await postJsonAction(cfg.execUrl, {
+        key: cfg.secret,
+        secret: cfg.secret,
+        action: 'gethours'
+      });
+      if (jsonHours && jsonHours.hoursData && typeof jsonHours.hoursData === 'object') {
+        remoteHours = normalizeHoursPayload({
           ...jsonHours.hoursData,
           _updatedAt: Number(jsonHours._updatedAt || jsonHours.hoursData._updatedAt || 0) || 0
-        };
-        remoteHours = normalizeHoursPayload(mergedRemote);
+        });
       }
     } catch (e) {
       if (jsonTurnos && jsonTurnos.hoursData && typeof jsonTurnos.hoursData === 'object') {
@@ -177,6 +196,10 @@
 
   async function pushHoursToDrive(hoursState) {
     const cfg = loadCfg();
+    if (!cfg.execUrl || !cfg.secret) {
+      return { ok: false, remoteSaved: false, error: 'APP_SECRET não configurada' };
+    }
+
     const clean = normalizeHoursPayload(hoursState);
     const clientTs = Number(clean._updatedAt) || Date.now();
     const payload = {
@@ -190,17 +213,8 @@
     };
 
     try {
-      const res = await fetch(cfg.execUrl, {
-        method: 'POST',
-        mode: 'cors',
-        redirect: 'follow',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload)
-      });
-      const txt = await res.text();
-      const json = JSON.parse(txt);
-      if (json && json.ok && json.hoursSaved) {
+      const json = await postJsonAction(cfg.execUrl, payload);
+      if (json && json.hoursSaved) {
         cfg.lastSyncAt = new Date().toLocaleString('pt-PT');
         saveCfg(cfg);
         const serverTs = Math.max(clientTs, Number(json._updatedAt || 0) || 0);
