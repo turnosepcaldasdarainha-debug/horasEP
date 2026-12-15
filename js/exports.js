@@ -1,4 +1,4 @@
-/* Horas EP — Exportação Excel (.xlsx), Mapa Oficial (JSZip) e PDF (v1.4.1) */
+/* Horas EP — Exportação Excel (.xlsx), Mapa Oficial (JSZip) e PDF (v1.4.2) */
 (function (global) {
   'use strict';
 
@@ -542,6 +542,33 @@
         }
       }
     }
+
+    // Remover calcChain.xml e respetivas referências para o Excel reconstruir o cálculo sem avisos de reparação
+    if (zip.file('xl/calcChain.xml')) {
+      zip.remove('xl/calcChain.xml');
+    }
+
+    const ctFile = zip.file('[Content_Types].xml');
+    if (ctFile) {
+      const ctDoc = parser.parseFromString(await ctFile.async('string'), 'application/xml');
+      const overrides = Array.from(ctDoc.getElementsByTagName('Override'));
+      overrides.forEach((ov) => {
+        if ((ov.getAttribute('PartName') || '').toLowerCase() === '/xl/calcchain.xml') {
+          ov.parentNode.removeChild(ov);
+        }
+      });
+      zip.file('[Content_Types].xml', serializer.serializeToString(ctDoc));
+    }
+
+    const relsToClean = Array.from(relsDoc.getElementsByTagName('Relationship'));
+    relsToClean.forEach((rel) => {
+      const target = (rel.getAttribute('Target') || '').toLowerCase();
+      const type = (rel.getAttribute('Type') || '').toLowerCase();
+      if (target.endsWith('calcchain.xml') || type.includes('calcchain')) {
+        rel.parentNode.removeChild(rel);
+      }
+    });
+    zip.file('xl/_rels/workbook.xml.rels', serializer.serializeToString(relsDoc));
 
     // Gravar os XML atualizados de volta no ZIP original
     zip.file(targetPath, serializer.serializeToString(sheetDoc));
