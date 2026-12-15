@@ -1,4 +1,4 @@
-/* Horas EP — Sincronização com Google Apps Script (v1.3.2) */
+/* Horas EP — Sincronização com Google Apps Script (v1.4.0) */
 (function (global) {
   'use strict';
 
@@ -39,7 +39,7 @@
       Object.keys(src.diurnoSchedules).forEach((k) => {
         const v = String(src.diurnoSchedules[k] || '');
         const idNum = Number(k);
-        if (Number.isFinite(idNum) && idNum > 0 && ['08-16', '08-18', '08-19', '09-17'].includes(v)) {
+        if (Number.isFinite(idNum) && idNum > 0 && ['08-16', '08-17', '08-18', '08-19', '09-17'].includes(v)) {
           cleanDiurno[idNum] = v;
         }
       });

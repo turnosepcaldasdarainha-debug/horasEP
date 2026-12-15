@@ -1,4 +1,4 @@
-/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.3.2) */
+/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.4.0) */
 (function (global) {
   'use strict';
 
@@ -15,9 +15,15 @@
     T2: { bg: '#1d4ed8', text: '#ffffff', border: '#1e40af' },
     T3: { bg: '#1e293b', text: '#facc15', border: '#334155' },
     DIURNO: { bg: '#0284c7', text: '#ffffff', border: '#0369a1' },
-    F: { bg: '#22c55e', text: '#052e16', border: '#16a34a' },
-    FER: { bg: '#d97706', text: '#ffffff', border: '#b45309' },
-    FLT: { bg: '#991b1b', text: '#ffffff', border: '#7f1d1d' }
+    O: { bg: '#22c55e', text: '#052e16', border: '#16a34a' },
+    'O +SE': { bg: '#15803d', text: '#fef08a', border: '#166534' },
+    F: { bg: '#d97706', text: '#ffffff', border: '#b45309' },
+    A: { bg: '#991b1b', text: '#ffffff', border: '#7f1d1d' },
+    AS: { bg: '#7c3aed', text: '#ffffff', border: '#6d28d9' },
+    DC: { bg: '#0891b2', text: '#ffffff', border: '#0e7490' },
+    GF: { bg: '#059669', text: '#ffffff', border: '#047857' },
+    GT: { bg: '#4f46e5', text: '#ffffff', border: '#4338ca' },
+    PAT: { bg: '#b45309', text: '#ffffff', border: '#92400e' }
   };
 
   let turnosState = HorasEPDriveSync.loadCachedTurnosState();
@@ -492,11 +498,17 @@
       return;
     }
 
+    const diurnoHintMap = {
+      '08-16': 'Sigla Excel: R0 • 08:00–16:00 (0:00 extra por defeito)',
+      '08-17': 'Sigla Excel: R0+1 • 08:00–17:00 (+1:00 extra por defeito)',
+      '08-18': 'Sigla Excel: R0+2 • 08:00–18:00 (+2:00 extra por defeito)',
+      '08-19': 'Sigla Excel: R0+3 • 08:00–19:00 (+3:00 extra por defeito)',
+      '09-17': 'Sigla Excel: R0 • 09:00–17:00 (0:00 extra por defeito)'
+    };
+
     listEl.innerHTML = diurnoElements.map((el) => {
       const curMode = diurnoMap[Number(el.id)] || '08-16';
-      const hintText = curMode === '09-17'
-        ? 'Entrada 09:00 • Saída 17:00 • 0:00 extra por defeito'
-        : 'Entrada 07:45 • Saída normal • +0:15 extra/dia por defeito';
+      const hintText = diurnoHintMap[curMode] || diurnoHintMap['08-16'];
 
       return `
         <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -506,10 +518,11 @@
           </div>
           <select data-el-id="${el.id}" ${!editable ? 'disabled' : ''}
             class="sel-diurno-habitual bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-extrabold text-sky-300 focus:outline-none focus:border-sky-500 disabled:opacity-70 shrink-0">
-            <option value="08-16" ${curMode === '08-16' ? 'selected' : ''}>08-16</option>
-            <option value="08-18" ${curMode === '08-18' ? 'selected' : ''}>08-18</option>
-            <option value="08-19" ${curMode === '08-19' ? 'selected' : ''}>08-19</option>
-            <option value="09-17" ${curMode === '09-17' ? 'selected' : ''}>09-17</option>
+            <option value="08-16" ${curMode === '08-16' ? 'selected' : ''}>R0 (08-16)</option>
+            <option value="08-17" ${curMode === '08-17' ? 'selected' : ''}>R0+1 (08-17)</option>
+            <option value="08-18" ${curMode === '08-18' ? 'selected' : ''}>R0+2 (08-18)</option>
+            <option value="08-19" ${curMode === '08-19' ? 'selected' : ''}>R0+3 (08-19)</option>
+            <option value="09-17" ${curMode === '09-17' ? 'selected' : ''}>R0 (09-17)</option>
           </select>
         </div>
       `;
@@ -646,8 +659,12 @@
         </div>
 
         <div class="flex items-center gap-2 shrink-0 flex-wrap">
+          <button id="btnExportOfficialExcelTemplate" type="button" title="Carrega o ficheiro Excel oficial do mês e devolve-o preenchido por SRH sem perder formatação"
+            class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
+            <span>📥</span><span>Exportar p/ Mapa Oficial (.xlsx)</span>
+          </button>
           <button id="btnExportExcelMonth" type="button" class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
-            <span>📊</span><span>Excel (.xlsx)</span>
+            <span>📊</span><span>Resumo Excel</span>
           </button>
           <button id="btnExportPdfSummary" type="button" class="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow transition flex items-center justify-center gap-1.5">
             <span>📄</span><span>PDF Geral</span>
@@ -691,6 +708,14 @@
     document.getElementById('summarySortSelect')?.addEventListener('change', (e) => {
       sortMode = e.target.value;
       renderSummaryView();
+    });
+
+    document.getElementById('btnExportOfficialExcelTemplate')?.addEventListener('click', () => {
+      const fileInp = document.getElementById('officialExcelTemplateInput');
+      if (fileInp) {
+        fileInp.value = '';
+        fileInp.click();
+      }
     });
 
     document.getElementById('btnExportExcelMonth')?.addEventListener('click', () => {
@@ -789,11 +814,16 @@
         `;
       }
 
+      const excelShiftOpts = (HorasEPHoursEngine.EXCEL_SHIFT_LIST || []).map((sc) =>
+        `<option value="${escapeHtml(sc)}">${escapeHtml(sc)}</option>`
+      ).join('');
+
       const blocksHtml = dObj.blocks.map((blk) => {
         const bStyle = SHIFT_BADGE_STYLES[blk.code] || SHIFT_BADGE_STYLES.T1;
-        const ovBlk = dayOv[blk.blockKey] || {};
         const isDiurno = blk.code === 'DIURNO';
-        const hasMealOption = blk.code === 'T0' || blk.code === 'T3';
+        const deltaBadge = blk.excelDeltaMin !== 0
+          ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 font-mono font-bold">H(min): ${blk.excelDeltaMin > 0 ? '+' : ''}${blk.excelDeltaMin}</span>`
+          : '';
 
         return `
           <div class="bg-slate-950/90 border ${blk.isEdited ? 'border-amber-400/60' : 'border-slate-800'} rounded-xl p-2.5 space-y-2">
@@ -801,9 +831,10 @@
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-extrabold"
                   style="background-color:${bStyle.bg};color:${bStyle.text};border:1px solid ${bStyle.border};">
-                  ${blk.code === 'DIURNO' ? 'Dia' : blk.code}
+                  ${escapeHtml(blk.excelCode)}
                 </span>
                 <span class="text-[11px] font-semibold text-slate-300">${escapeHtml(blk.label)}</span>
+                ${deltaBadge}
                 ${blk.swapped ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-bold">↻ Troca${blk.ownerEl ? ` (${escapeHtml(getFirstAndLastName(blk.ownerEl.name))})` : ''}</span>` : ''}
                 ${blk.isEdited ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40 font-bold">✏️ Editado</span>` : ''}
               </div>
@@ -819,15 +850,16 @@
                 <span class="text-[11px] font-semibold text-sky-300">Modalidade Diurno:</span>
                 <select data-date="${dObj.dateISO}" data-block="${blk.blockKey}" ${!canEdit ? 'disabled' : ''}
                   class="inp-diurno-mode bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs font-bold text-white disabled:opacity-70">
-                  <option value="08-16" ${blk.diurnoMode === '08-16' ? 'selected' : ''}>08-16 (0h15m extra)</option>
-                  <option value="08-18" ${blk.diurnoMode === '08-18' ? 'selected' : ''}>08-18 (2h15m extra)</option>
-                  <option value="08-19" ${blk.diurnoMode === '08-19' ? 'selected' : ''}>08-19 (3h15m extra)</option>
-                  <option value="09-17" ${blk.diurnoMode === '09-17' ? 'selected' : ''}>09-17 (0h00 extra)</option>
+                  <option value="08-16" ${blk.diurnoMode === '08-16' ? 'selected' : ''}>R0 • 08-16 (0h00 extra)</option>
+                  <option value="08-17" ${blk.diurnoMode === '08-17' ? 'selected' : ''}>R0+1 • 08-17 (1h00 extra)</option>
+                  <option value="08-18" ${blk.diurnoMode === '08-18' ? 'selected' : ''}>R0+2 • 08-18 (2h00 extra)</option>
+                  <option value="08-19" ${blk.diurnoMode === '08-19' ? 'selected' : ''}>R0+3 • 08-19 (3h00 extra)</option>
+                  <option value="09-17" ${blk.diurnoMode === '09-17' ? 'selected' : ''}>R0 • 09-17 (0h00 extra)</option>
                 </select>
               </div>
             ` : ''}
 
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
               <div>
                 <label class="block text-[10px] font-semibold text-slate-400 mb-0.5">Entrada (def. ${blk.defaultStart})</label>
                 <input type="time" data-date="${dObj.dateISO}" data-block="${blk.blockKey}" value="${escapeHtml(blk.startStr)}" ${!canEdit ? 'disabled' : ''}
@@ -839,17 +871,22 @@
                   class="inp-time-end w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-white disabled:opacity-75" />
               </div>
 
-              ${hasMealOption ? `
-                <label class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer select-none">
-                  <input type="checkbox" data-date="${dObj.dateISO}" data-block="${blk.blockKey}" ${!ovBlk.disableMealBonus ? 'checked' : ''} ${!canEdit ? 'disabled' : ''}
-                    class="chk-meal-bonus w-3.5 h-3.5 rounded accent-amber-400" />
-                  <span class="text-[10px] font-bold text-amber-200 leading-tight">+1h Refeição</span>
-                </label>
-              ` : `
-                <div class="text-[10px] text-slate-400 bg-slate-900/60 border border-slate-800 rounded-lg px-2 py-1.5">
-                  Antes: <strong class="text-slate-200">${formatHHMM(blk.extraBeforeMin)}</strong> • Após: <strong class="text-slate-200">${formatHHMM(blk.extraAfterMin)}</strong>
-                </div>
-              `}
+              <label class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer select-none">
+                <input type="checkbox" data-date="${dObj.dateISO}" data-block="${blk.blockKey}" ${blk.hasMealBonus ? 'checked' : ''} ${!canEdit ? 'disabled' : ''}
+                  class="chk-meal-bonus w-3.5 h-3.5 rounded accent-amber-400" />
+                <span class="text-[10px] font-bold text-amber-200 leading-tight">+A (+1h Ref.)</span>
+              </label>
+
+              <div>
+                <label class="block text-[10px] font-semibold text-slate-400 mb-0.5">Sigla Excel</label>
+                <select data-date="${dObj.dateISO}" data-block="${blk.blockKey}" ${!canEdit ? 'disabled' : ''}
+                  class="inp-excel-shift-override w-full bg-slate-900 border border-slate-700 rounded-lg px-1.5 py-1.5 text-[11px] font-bold text-sky-200 disabled:opacity-75">
+                  <option value="" ${!blk.excelShiftOverride ? 'selected' : ''}>Auto (${escapeHtml(blk.autoExcelCode)})</option>
+                  ${(HorasEPHoursEngine.EXCEL_SHIFT_LIST || []).map((sc) =>
+                    `<option value="${escapeHtml(sc)}" ${blk.excelShiftOverride === sc ? 'selected' : ''}>${escapeHtml(sc)}</option>`
+                  ).join('')}
+                </select>
+              </div>
 
               <div class="flex items-center justify-end gap-1.5">
                 ${canEdit && blk.isEdited ? `
@@ -874,7 +911,7 @@
               <div>
                 <div class="text-xs font-extrabold text-white flex items-center gap-1.5">
                   <span>${wdShort}, ${String(dayNum).padStart(2, '0')}/${String(selectedMonth + 1).padStart(2, '0')}/${selectedYear}</span>
-                  ${dObj.isT1PlusT3 ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 border border-purple-400/40 font-bold">Serviço Contínuo T1+T3 (1h15m)</span>' : ''}
+                  ${dObj.isT1PlusT3 ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 border border-purple-400/40 font-bold">Serviço Contínuo T1 + T3 +A</span>' : ''}
                   ${holidayName ? `<span class="text-[10px] text-rose-300 font-semibold">• ${escapeHtml(holidayName)}</span>` : ''}
                 </div>
               </div>
@@ -1015,7 +1052,18 @@
       container.querySelectorAll('.chk-meal-bonus').forEach((chk) => {
         chk.addEventListener('change', () => {
           const ov = ensureBlockOverride(chk.dataset.date, chk.dataset.block);
-          ov.disableMealBonus = !chk.checked;
+          ov.mealBonus = Boolean(chk.checked);
+          delete ov.disableMealBonus;
+          persistHoursStateAndSync(false);
+          renderElementDetailView();
+        });
+      });
+
+      container.querySelectorAll('.inp-excel-shift-override').forEach((sel) => {
+        sel.addEventListener('change', () => {
+          const ov = ensureBlockOverride(sel.dataset.date, sel.dataset.block);
+          if (sel.value) ov.excelShiftOverride = sel.value;
+          else delete ov.excelShiftOverride;
           persistHoursStateAndSync(false);
           renderElementDetailView();
         });
@@ -1141,59 +1189,66 @@
             </thead>
             <tbody class="divide-y divide-slate-800">
               <tr>
-                <td class="p-2.5 font-extrabold text-white">T0 (00-08)</td>
+                <td class="p-2.5 font-extrabold text-white">T0 +A (00-08)</td>
                 <td class="p-2.5 font-mono">00:00 – 08:00 (7h)</td>
-                <td class="p-2.5 font-mono">23:45 – 08:00 (0h15m)</td>
-                <td class="p-2.5 text-amber-300 font-bold">+1h00</td>
-                <td class="p-2.5 font-mono font-extrabold text-amber-300">1h15m</td>
+                <td class="p-2.5 font-mono">00:00 – 08:15 (+15m após saída)</td>
+                <td class="p-2.5 text-amber-300 font-bold">+A (+1h00)</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">1h15m • Excel: 15m</td>
               </tr>
               <tr>
                 <td class="p-2.5 font-extrabold text-white">T1 (08-16)</td>
                 <td class="p-2.5 font-mono">08:00 – 16:00 (7h)</td>
-                <td class="p-2.5 font-mono">07:45 – 16:00 (0h15m)</td>
-                <td class="p-2.5 text-slate-400">—</td>
-                <td class="p-2.5 font-mono font-extrabold text-amber-300">0h15m</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (0h00)</td>
+                <td class="p-2.5 text-slate-400">Opcional (+A)</td>
+                <td class="p-2.5 font-mono font-extrabold text-slate-300">0h00</td>
               </tr>
               <tr>
                 <td class="p-2.5 font-extrabold text-white">T2 (08-19)</td>
                 <td class="p-2.5 font-mono">08:00 – 16:00 (7h)</td>
-                <td class="p-2.5 font-mono">07:45 – 19:00 (0h15m + 3h00)</td>
-                <td class="p-2.5 text-slate-400">—</td>
-                <td class="p-2.5 font-mono font-extrabold text-amber-300">3h15m</td>
+                <td class="p-2.5 font-mono">08:00 – 19:15 (3h00 + 15m após saída)</td>
+                <td class="p-2.5 text-slate-400">Opcional (+A)</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">3h15m • Excel: 15m</td>
               </tr>
               <tr>
-                <td class="p-2.5 font-extrabold text-white">T3 (16-00)</td>
+                <td class="p-2.5 font-extrabold text-white">T3 +A (16-00)</td>
                 <td class="p-2.5 font-mono">16:00 – 00:00 (7h)</td>
-                <td class="p-2.5 font-mono">15:45 – 00:00 (0h15m)</td>
-                <td class="p-2.5 text-amber-300 font-bold">+1h00</td>
-                <td class="p-2.5 font-mono font-extrabold text-amber-300">1h15m</td>
+                <td class="p-2.5 font-mono">16:00 – 00:00 (0h00)</td>
+                <td class="p-2.5 text-amber-300 font-bold">+A (+1h00)</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">1h00</td>
               </tr>
               <tr>
-                <td class="p-2.5 font-extrabold text-sky-300">Diurno (08-16)</td>
+                <td class="p-2.5 font-extrabold text-sky-300">Diurno R0 (08-16)</td>
                 <td class="p-2.5 font-mono">08:00 – 16:00 (7h)</td>
-                <td class="p-2.5 font-mono">07:45 – 16:00 (0h15m)</td>
-                <td class="p-2.5 text-slate-400">—</td>
-                <td class="p-2.5 font-mono font-extrabold text-amber-300">0h15m</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (0h00)</td>
+                <td class="p-2.5 text-slate-400">Opcional (+A)</td>
+                <td class="p-2.5 font-mono font-extrabold text-slate-300">0h00</td>
               </tr>
               <tr>
-                <td class="p-2.5 font-extrabold text-sky-300">Diurno (08-18)</td>
+                <td class="p-2.5 font-extrabold text-sky-300">Diurno R0+1 (08-17)</td>
                 <td class="p-2.5 font-mono">08:00 – 16:00 (7h)</td>
-                <td class="p-2.5 font-mono">07:45 – 18:00 (0h15m + 2h00)</td>
-                <td class="p-2.5 text-slate-400">—</td>
-                <td class="p-2.5 font-mono font-extrabold text-amber-300">2h15m</td>
+                <td class="p-2.5 font-mono">08:00 – 17:00 (+1h00)</td>
+                <td class="p-2.5 text-slate-400">Opcional (+A)</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">1h00</td>
               </tr>
               <tr>
-                <td class="p-2.5 font-extrabold text-sky-300">Diurno (08-19)</td>
+                <td class="p-2.5 font-extrabold text-sky-300">Diurno R0+2 (08-18)</td>
                 <td class="p-2.5 font-mono">08:00 – 16:00 (7h)</td>
-                <td class="p-2.5 font-mono">07:45 – 19:00 (0h15m + 3h00)</td>
-                <td class="p-2.5 text-slate-400">—</td>
-                <td class="p-2.5 font-mono font-extrabold text-amber-300">3h15m</td>
+                <td class="p-2.5 font-mono">08:00 – 18:00 (+2h00)</td>
+                <td class="p-2.5 text-slate-400">Opcional (+A)</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">2h00</td>
               </tr>
               <tr>
-                <td class="p-2.5 font-extrabold text-emerald-300">Diurno (09-17)</td>
+                <td class="p-2.5 font-extrabold text-sky-300">Diurno R0+3 (08-19)</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (7h)</td>
+                <td class="p-2.5 font-mono">08:00 – 19:00 (+3h00)</td>
+                <td class="p-2.5 text-slate-400">Opcional (+A)</td>
+                <td class="p-2.5 font-mono font-extrabold text-amber-300">3h00</td>
+              </tr>
+              <tr>
+                <td class="p-2.5 font-extrabold text-emerald-300">Diurno R0 (09-17)</td>
                 <td class="p-2.5 font-mono">09:00 – 17:00 (7h)</td>
                 <td class="p-2.5 font-mono">09:00 – 17:00 (0h00)</td>
-                <td class="p-2.5 text-slate-400">—</td>
+                <td class="p-2.5 text-slate-400">Opcional (+A)</td>
                 <td class="p-2.5 font-mono font-extrabold text-slate-300">0h00</td>
               </tr>
             </tbody>
@@ -1378,6 +1433,28 @@
 
     document.getElementById('btnCloseDiurnosModal')?.addEventListener('click', () => {
       document.getElementById('diurnosScheduleModal')?.classList.add('hidden');
+    });
+
+    document.getElementById('officialExcelTemplateInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file || !turnosReader) return;
+      try {
+        showToast('⏳ A preencher Mapa Excel Oficial por SRH...');
+        const res = await HorasEPExports.exportOfficialTemplateExcel(
+          file,
+          getOrderedElements(),
+          turnosReader,
+          selectedYear,
+          selectedMonth,
+          hoursState.overrides,
+          hoursState.diurnoSchedules
+        );
+        showToast(`✅ Mapa Excel preenchido (${res.matchedCount} elementos cruzados por SRH)!`);
+      } catch (err) {
+        showToast(`⚠️ Erro ao exportar Excel: ${err && err.message ? err.message : err}`);
+      } finally {
+        e.target.value = '';
+      }
     });
   });
 })(window);

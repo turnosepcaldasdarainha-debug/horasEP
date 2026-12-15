@@ -1,4 +1,4 @@
-/* Horas EP — Exportação Excel (.xlsx) e PDF (v1.3.1) */
+/* Horas EP — Exportação Excel (.xlsx), Mapa Oficial (ExcelJS) e PDF (v1.4.0) */
 (function (global) {
   'use strict';
 
@@ -60,7 +60,7 @@
         const dt = new Date(year, monthIndex, dayNum, 12, 0, 0);
         const wd = WEEKDAY_SHORT[dt.getDay()];
         const timesDesc = dObj.blocks.length > 0
-          ? dObj.blocks.map((b) => `${b.code}: ${b.startStr}-${b.endStr}${b.mealBonusMin > 0 ? ' (+1h ref.)' : ''}`).join(' | ')
+          ? dObj.blocks.map((b) => `${b.excelCode}: ${b.startStr}-${b.endStr}${b.excelDeltaMin ? ` (${b.excelDeltaMin > 0 ? '+' : ''}${b.excelDeltaMin}m)` : ''}`).join(' | ')
           : '—';
         const notesDesc = dObj.blocks.map((b) => b.note).filter(Boolean).join(' • ');
 
@@ -148,7 +148,7 @@
       const dt = new Date(mSum.year, mSum.monthIndex, dayNum, 12, 0, 0);
       const wd = WEEKDAY_SHORT[dt.getDay()];
       const timesStr = dObj.blocks.length > 0
-        ? dObj.blocks.map((b) => `${b.code} (${b.startStr}-${b.endStr}${b.mealBonusMin ? ' +1h' : ''})`).join(' + ')
+        ? dObj.blocks.map((b) => `${b.excelCode} (${b.startStr}-${b.endStr})`).join(' + ')
         : '—';
 
       doc.text(String(dayNum).padStart(2, '0'), 14, y);
@@ -274,8 +274,127 @@
     doc.save(`Resumo_Geral_Horas_${monthName}_${year}.pdf`);
   }
 
+
+  async function exportOfficialTemplateExcel(templateFile, elements, turnosReader, year, monthIndex, overridesMap, diurnoScheduleMap) {
+    if (typeof ExcelJS === 'undefined') {
+      throw new Error('Biblioteca ExcelJS ainda a carregar. Aguarde um momento e tente novamente.');
+    }
+    if (!templateFile) {
+      throw new Error('Nenhum ficheiro Excel modelo foi selecionado.');
+    }
+
+    const arrayBuffer = await templateFile.arrayBuffer();
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(arrayBuffer);
+
+    const ws = wb.getWorksheet('Mapa Mensal Serviço') || wb.worksheets[0];
+    if (!ws) {
+      throw new Error('Folha "Mapa Mensal Serviço" não encontrada no ficheiro Excel.');
+    }
+
+    // Atualizar Ano (C4), Mês (I4) e Data Última Atualização (V4)
+    ws.getCell('C4').value = Number(year);
+    ws.getCell('I4').value = MONTH_NAMES[monthIndex].toUpperCase();
+    ws.getCell('V4').value = new Date();
+
+    // Indexar elementos por SRH normalizado
+    const elementsBySrh = new Map();
+    const normalizeSrh = (v) => String(v ?? '').replace(/\D/g, '').replace(/^0+/, '') || String(v ?? '').trim();
+
+    (elements || []).forEach((el) => {
+      const key = normalizeSrh(el && el.srh);
+      if (key) elementsBySrh.set(key, el);
+    });
+
+    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    let matchedCount = 0;
+    const unmatchedRows = [];
+
+    for (let r = 9; r <= ws.rowCount; r++) {
+      const nameVal = ws.getCell(r, 1).value;
+      const srhVal = ws.getCell(r, 2).value;
+      if ((nameVal === null || nameVal === undefined || String(nameVal).trim() === '') &&
+          (srhVal === null || srhVal === undefined || String(srhVal).trim() === '')) {
+        continue;
+      }
+
+      const srhKey = normalizeSrh(srhVal);
+      const el = srhKey ? elementsBySrh.get(srhKey) : null;
+      if (!el) {
+        if (srhKey) unmatchedRows.push(`${nameVal || '—'} (SRH ${srhVal})`);
+        continue;
+      }
+
+      matchedCount++;
+      const mSum = global.HorasEPHoursEngine.computeMonthSummaryForElement(
+        turnosReader,
+        el.id,
+        year,
+        monthIndex,
+        overridesMap,
+        diurnoScheduleMap
+      );
+
+      for (let d = 1; d <= 31; d++) {
+        const baseCol = 3 + (d - 1) * 4; // C=3, G=7, K=11 ... DS=123
+        const cT1 = ws.getCell(r, baseCol);
+        const cH1 = ws.getCell(r, baseCol + 1);
+        const cT2 = ws.getCell(r, baseCol + 2);
+        const cH2 = ws.getCell(r, baseCol + 3);
+
+        // Limpa valores antigos preservando formatação
+        cT1.value = null;
+        cH1.value = null;
+        cT2.value = null;
+        cH2.value = null;
+
+        if (d > daysInMonth) continue;
+        const dObj = mSum.days[d - 1];
+        if (!dObj) continue;
+
+        if (dObj.blocks && dObj.blocks.length > 0) {
+          const b0 = dObj.blocks[0];
+          cT1.value = b0.excelCode || b0.code;
+          if (b0.excelDeltaMin && b0.excelDeltaMin !== 0) {
+            cH1.value = Number(b0.excelDeltaMin);
+          }
+
+          if (dObj.blocks.length > 1) {
+            const b1 = dObj.blocks[1];
+            cT2.value = b1.excelCode || b1.code;
+            if (b1.excelDeltaMin && b1.excelDeltaMin !== 0) {
+              cH2.value = Number(b1.excelDeltaMin);
+            }
+          }
+        } else if (dObj.excelStatusCode || dObj.statusCode) {
+          const stCode = String(dObj.excelStatusCode || dObj.statusCode).trim();
+          if (stCode && stCode !== 'Sem escala') {
+            cT1.value = stCode;
+          }
+        }
+      }
+    }
+
+    const outBuffer = await wb.xlsx.writeBuffer();
+    const blob = new Blob([outBuffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const mm = String(monthIndex + 1).padStart(2, '0');
+    a.download = `${year}-${mm} MAPA PREVISÃO SERVIÇOS CALDAS RAINHA.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+    return { matchedCount, unmatchedRows };
+  }
+
   global.HorasEPExports = {
     exportAllElementsMonthExcel,
+    exportOfficialTemplateExcel,
     exportSingleElementMonthPDF,
     exportAllElementsSummaryPDF
   };
