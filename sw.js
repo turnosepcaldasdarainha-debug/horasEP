@@ -1,24 +1,24 @@
-/* Service Worker — Horas EP v1.4.0 */
-const CACHE_NAME = 'horas-ep-cache-v1-4-0';
+/* Service Worker — Horas EP v1.4.1 */
+const CACHE_NAME = 'horas-ep-cache-v1-4-1';
 
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './manifest.webmanifest?v=1.4.0',
+  './manifest.webmanifest?v=1.4.1',
   './HorasEP_Logo.png',
-  './HorasEP_Logo.png?v=1.4.0',
+  './HorasEP_Logo.png?v=1.4.1',
   './icon-192.png',
-  './icon-192.png?v=1.4.0',
+  './icon-192.png?v=1.4.1',
   './icon-512.png',
-  './icon-512.png?v=1.4.0',
+  './icon-512.png?v=1.4.1',
   './css/app.css',
-  './css/app.css?v=1.4.0',
-  './js/turnos-reader.js?v=1.4.0',
-  './js/hours-engine.js?v=1.4.0',
-  './js/drive-sync.js?v=1.4.0',
-  './js/exports.js?v=1.4.0',
-  './js/app.js?v=1.4.0'
+  './css/app.css?v=1.4.1',
+  './js/turnos-reader.js?v=1.4.1',
+  './js/hours-engine.js?v=1.4.1',
+  './js/drive-sync.js?v=1.4.1',
+  './js/exports.js?v=1.4.1',
+  './js/app.js?v=1.4.1'
 ];
 
 self.addEventListener('install', (event) => {

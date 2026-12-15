@@ -1,4 +1,4 @@
-/* Horas EP — Exportação Excel (.xlsx), Mapa Oficial (ExcelJS) e PDF (v1.4.0) */
+/* Horas EP — Exportação Excel (.xlsx), Mapa Oficial (JSZip) e PDF (v1.4.1) */
 (function (global) {
   'use strict';
 
@@ -274,28 +274,205 @@
     doc.save(`Resumo_Geral_Horas_${monthName}_${year}.pdf`);
   }
 
-
   async function exportOfficialTemplateExcel(templateFile, elements, turnosReader, year, monthIndex, overridesMap, diurnoScheduleMap) {
-    if (typeof ExcelJS === 'undefined') {
-      throw new Error('Biblioteca ExcelJS ainda a carregar. Aguarde um momento e tente novamente.');
+    if (typeof JSZip === 'undefined') {
+      throw new Error('Biblioteca JSZip ainda a carregar. Aguarde um momento e tente novamente.');
     }
     if (!templateFile) {
       throw new Error('Nenhum ficheiro Excel modelo foi selecionado.');
     }
 
     const arrayBuffer = await templateFile.arrayBuffer();
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(arrayBuffer);
+    const zip = await JSZip.loadAsync(arrayBuffer);
 
-    const ws = wb.getWorksheet('Mapa Mensal Serviço') || wb.worksheets[0];
-    if (!ws) {
+    const parser = new DOMParser();
+    const serializer = new XMLSerializer();
+
+    const wbFile = zip.file('xl/workbook.xml');
+    const relsFile = zip.file('xl/_rels/workbook.xml.rels');
+    if (!wbFile || !relsFile) {
+      throw new Error('Ficheiro Excel inválido (estrutura XML em falta).');
+    }
+
+    const wbDoc = parser.parseFromString(await wbFile.async('string'), 'application/xml');
+    const relsDoc = parser.parseFromString(await relsFile.async('string'), 'application/xml');
+
+    // Encontrar a folha "Mapa Mensal Serviço" (ou a primeira folha)
+    const sheetNodes = Array.from(wbDoc.getElementsByTagName('sheet'));
+    const targetSheetNode =
+      sheetNodes.find((s) => (s.getAttribute('name') || '').trim() === 'Mapa Mensal Serviço') ||
+      sheetNodes[0];
+
+    if (!targetSheetNode) {
       throw new Error('Folha "Mapa Mensal Serviço" não encontrada no ficheiro Excel.');
     }
 
-    // Atualizar Ano (C4), Mês (I4) e Data Última Atualização (V4)
-    ws.getCell('C4').value = Number(year);
-    ws.getCell('I4').value = MONTH_NAMES[monthIndex].toUpperCase();
-    ws.getCell('V4').value = new Date();
+    const rId =
+      targetSheetNode.getAttribute('r:id') ||
+      targetSheetNode.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+    const relNodes = Array.from(relsDoc.getElementsByTagName('Relationship'));
+    const targetRel = relNodes.find((r) => r.getAttribute('Id') === rId);
+    if (!targetRel) {
+      throw new Error('Relação XML da folha não encontrada.');
+    }
+
+    let targetPath = targetRel.getAttribute('Target') || '';
+    targetPath = targetPath.replace(/^\/+/, '');
+    if (!targetPath.startsWith('xl/')) targetPath = `xl/${targetPath}`;
+
+    const sheetZipFile = zip.file(targetPath);
+    if (!sheetZipFile) {
+      throw new Error(`Ficheiro da folha não encontrado: ${targetPath}`);
+    }
+
+    // Forçar recálculo de fórmulas ao abrir no Excel
+    const wbNs = wbDoc.documentElement.namespaceURI;
+    let calcPr = wbDoc.getElementsByTagName('calcPr')[0];
+    if (!calcPr) {
+      calcPr = wbDoc.createElementNS(wbNs, 'calcPr');
+      wbDoc.documentElement.appendChild(calcPr);
+    }
+    calcPr.setAttribute('fullCalcOnLoad', '1');
+
+    // Ler sharedStrings.xml para ler os nomes e SRH das colunas A e B
+    const sharedStrings = [];
+    const ssFile = zip.file('xl/sharedStrings.xml');
+    if (ssFile) {
+      const ssDoc = parser.parseFromString(await ssFile.async('string'), 'application/xml');
+      const siNodes = ssDoc.getElementsByTagName('si');
+      for (let i = 0; i < siNodes.length; i++) {
+        const tNodes = siNodes[i].getElementsByTagName('t');
+        let text = '';
+        for (let j = 0; j < tNodes.length; j++) {
+          text += tNodes[j].textContent || '';
+        }
+        sharedStrings.push(text);
+      }
+    }
+
+    const sheetDoc = parser.parseFromString(await sheetZipFile.async('string'), 'application/xml');
+    const ns = sheetDoc.documentElement.namespaceURI;
+    const sheetData = sheetDoc.getElementsByTagName('sheetData')[0];
+    if (!sheetData) {
+      throw new Error('Estrutura sheetData não encontrada na folha.');
+    }
+
+    const colToIndex = (letters) => {
+      let n = 0;
+      for (let i = 0; i < letters.length; i++) {
+        n = n * 26 + (letters.charCodeAt(i) - 64);
+      }
+      return n;
+    };
+
+    const indexToCol = (num) => {
+      let s = '';
+      let n = num;
+      while (n > 0) {
+        const rem = (n - 1) % 26;
+        s = String.fromCharCode(65 + rem) + s;
+        n = Math.floor((n - 1) / 26);
+      }
+      return s;
+    };
+
+    // Mapear linhas existentes para acesso rápido
+    const rowsByNum = new Map();
+    let maxRow = 0;
+    Array.from(sheetData.getElementsByTagName('row')).forEach((rowEl) => {
+      const rNum = Number(rowEl.getAttribute('r'));
+      if (rNum > 0) {
+        rowsByNum.set(rNum, rowEl);
+        if (rNum > maxRow) maxRow = rNum;
+      }
+    });
+
+    const getOrCreateRow = (rowNum) => {
+      if (rowsByNum.has(rowNum)) return rowsByNum.get(rowNum);
+      const rowEl = sheetDoc.createElementNS(ns, 'row');
+      rowEl.setAttribute('r', String(rowNum));
+      sheetData.appendChild(rowEl);
+      rowsByNum.set(rowNum, rowEl);
+      if (rowNum > maxRow) maxRow = rowNum;
+      return rowEl;
+    };
+
+    const getCell = (rowNum, colNum, createIfMissing = false) => {
+      const rowEl = createIfMissing ? getOrCreateRow(rowNum) : rowsByNum.get(rowNum);
+      if (!rowEl) return null;
+      const ref = `${indexToCol(colNum)}${rowNum}`;
+      const cells = Array.from(rowEl.getElementsByTagName('c'));
+      for (const c of cells) {
+        if (c.getAttribute('r') === ref) return c;
+      }
+      if (!createIfMissing) return null;
+
+      const newCell = sheetDoc.createElementNS(ns, 'c');
+      newCell.setAttribute('r', ref);
+      const insertBeforeNode = cells.find((c) => {
+        const m = (c.getAttribute('r') || '').match(/^([A-Z]+)/);
+        return m && colToIndex(m[1]) > colNum;
+      });
+      if (insertBeforeNode) rowEl.insertBefore(newCell, insertBeforeNode);
+      else rowEl.appendChild(newCell);
+      return newCell;
+    };
+
+    const readCellText = (cellEl) => {
+      if (!cellEl) return '';
+      const t = cellEl.getAttribute('t');
+      if (t === 's') {
+        const v = cellEl.getElementsByTagName('v')[0];
+        const idx = v ? Number(v.textContent) : -1;
+        return idx >= 0 && idx < sharedStrings.length ? sharedStrings[idx] : '';
+      }
+      if (t === 'inlineStr') {
+        const tNodes = cellEl.getElementsByTagName('t');
+        let txt = '';
+        for (let i = 0; i < tNodes.length; i++) txt += tNodes[i].textContent || '';
+        return txt;
+      }
+      const v = cellEl.getElementsByTagName('v')[0];
+      return v ? (v.textContent || '') : '';
+    };
+
+    const clearCell = (cellEl) => {
+      if (!cellEl) return;
+      cellEl.removeAttribute('t');
+      while (cellEl.firstChild) cellEl.removeChild(cellEl.firstChild);
+    };
+
+    const setCellNumber = (rowNum, colNum, numVal) => {
+      const cellEl = getCell(rowNum, colNum, true);
+      clearCell(cellEl);
+      const v = sheetDoc.createElementNS(ns, 'v');
+      v.textContent = String(numVal);
+      cellEl.appendChild(v);
+    };
+
+    const setCellString = (rowNum, colNum, strVal) => {
+      const cellEl = getCell(rowNum, colNum, true);
+      clearCell(cellEl);
+      cellEl.setAttribute('t', 'inlineStr');
+      const isEl = sheetDoc.createElementNS(ns, 'is');
+      const tEl = sheetDoc.createElementNS(ns, 't');
+      if (/^\s|\s$/.test(strVal)) {
+        tEl.setAttribute('xml:space', 'preserve');
+      }
+      tEl.textContent = strVal;
+      isEl.appendChild(tEl);
+      cellEl.appendChild(isEl);
+    };
+
+    const dateToExcelSerial = (dt) => {
+      const utc = Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate());
+      return Math.floor((utc - Date.UTC(1899, 11, 30)) / 86400000);
+    };
+
+    // Atualizar Ano (C4 = col 3), Mês (I4 = col 9) e Data Última Atualização (V4 = col 22)
+    setCellNumber(4, 3, Number(year));
+    setCellString(4, 9, MONTH_NAMES[monthIndex].toUpperCase());
+    setCellNumber(4, 22, dateToExcelSerial(new Date()));
 
     // Indexar elementos por SRH normalizado
     const elementsBySrh = new Map();
@@ -310,13 +487,10 @@
     let matchedCount = 0;
     const unmatchedRows = [];
 
-    for (let r = 9; r <= ws.rowCount; r++) {
-      const nameVal = ws.getCell(r, 1).value;
-      const srhVal = ws.getCell(r, 2).value;
-      if ((nameVal === null || nameVal === undefined || String(nameVal).trim() === '') &&
-          (srhVal === null || srhVal === undefined || String(srhVal).trim() === '')) {
-        continue;
-      }
+    for (let r = 9; r <= maxRow; r++) {
+      const nameVal = readCellText(getCell(r, 1, false)).trim();
+      const srhVal = readCellText(getCell(r, 2, false)).trim();
+      if (!nameVal && !srhVal) continue;
 
       const srhKey = normalizeSrh(srhVal);
       const el = srhKey ? elementsBySrh.get(srhKey) : null;
@@ -337,16 +511,10 @@
 
       for (let d = 1; d <= 31; d++) {
         const baseCol = 3 + (d - 1) * 4; // C=3, G=7, K=11 ... DS=123
-        const cT1 = ws.getCell(r, baseCol);
-        const cH1 = ws.getCell(r, baseCol + 1);
-        const cT2 = ws.getCell(r, baseCol + 2);
-        const cH2 = ws.getCell(r, baseCol + 3);
-
-        // Limpa valores antigos preservando formatação
-        cT1.value = null;
-        cH1.value = null;
-        cT2.value = null;
-        cH2.value = null;
+        clearCell(getCell(r, baseCol, false));
+        clearCell(getCell(r, baseCol + 1, false));
+        clearCell(getCell(r, baseCol + 2, false));
+        clearCell(getCell(r, baseCol + 3, false));
 
         if (d > daysInMonth) continue;
         const dObj = mSum.days[d - 1];
@@ -354,31 +522,37 @@
 
         if (dObj.blocks && dObj.blocks.length > 0) {
           const b0 = dObj.blocks[0];
-          cT1.value = b0.excelCode || b0.code;
+          setCellString(r, baseCol, String(b0.excelCode || b0.code));
           if (b0.excelDeltaMin && b0.excelDeltaMin !== 0) {
-            cH1.value = Number(b0.excelDeltaMin);
+            setCellNumber(r, baseCol + 1, Number(b0.excelDeltaMin));
           }
 
           if (dObj.blocks.length > 1) {
             const b1 = dObj.blocks[1];
-            cT2.value = b1.excelCode || b1.code;
+            setCellString(r, baseCol + 2, String(b1.excelCode || b1.code));
             if (b1.excelDeltaMin && b1.excelDeltaMin !== 0) {
-              cH2.value = Number(b1.excelDeltaMin);
+              setCellNumber(r, baseCol + 3, Number(b1.excelDeltaMin));
             }
           }
         } else if (dObj.excelStatusCode || dObj.statusCode) {
           const stCode = String(dObj.excelStatusCode || dObj.statusCode).trim();
           if (stCode && stCode !== 'Sem escala') {
-            cT1.value = stCode;
+            setCellString(r, baseCol, stCode);
           }
         }
       }
     }
 
-    const outBuffer = await wb.xlsx.writeBuffer();
-    const blob = new Blob([outBuffer], {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    // Gravar os XML atualizados de volta no ZIP original
+    zip.file(targetPath, serializer.serializeToString(sheetDoc));
+    zip.file('xl/workbook.xml', serializer.serializeToString(wbDoc));
+
+    const blob = await zip.generateAsync({
+      type: 'blob',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      compression: 'DEFLATE'
     });
+
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
