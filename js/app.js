@@ -1,4 +1,4 @@
-/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.4.0) */
+/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.4.3) */
 (function (global) {
   'use strict';
 
@@ -821,8 +821,12 @@
       const blocksHtml = dObj.blocks.map((blk) => {
         const bStyle = SHIFT_BADGE_STYLES[blk.code] || SHIFT_BADGE_STYLES.T1;
         const isDiurno = blk.code === 'DIURNO';
+        const isPat = blk.code === 'PAT';
         const deltaBadge = blk.excelDeltaMin !== 0
           ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 font-mono font-bold">H(min): ${blk.excelDeltaMin > 0 ? '+' : ''}${blk.excelDeltaMin}</span>`
+          : '';
+        const patNoteBadge = (isPat && blk.note)
+          ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/40 font-semibold">${escapeHtml(blk.note)}</span>`
           : '';
 
         return `
@@ -834,6 +838,7 @@
                   ${escapeHtml(blk.excelCode)}
                 </span>
                 <span class="text-[11px] font-semibold text-slate-300">${escapeHtml(blk.label)}</span>
+                ${patNoteBadge}
                 ${deltaBadge}
                 ${blk.swapped ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-bold">↻ Troca${blk.ownerEl ? ` (${escapeHtml(getFirstAndLastName(blk.ownerEl.name))})` : ''}</span>` : ''}
                 ${blk.isEdited ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40 font-bold">✏️ Editado</span>` : ''}
@@ -871,10 +876,10 @@
                   class="inp-time-end w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-white disabled:opacity-75" />
               </div>
 
-              <label class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer select-none">
-                <input type="checkbox" data-date="${dObj.dateISO}" data-block="${blk.blockKey}" ${blk.hasMealBonus ? 'checked' : ''} ${!canEdit ? 'disabled' : ''}
+              <label class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 ${isPat ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'} select-none">
+                <input type="checkbox" data-date="${dObj.dateISO}" data-block="${blk.blockKey}" ${blk.hasMealBonus ? 'checked' : ''} ${(!canEdit || isPat) ? 'disabled' : ''}
                   class="chk-meal-bonus w-3.5 h-3.5 rounded accent-amber-400" />
-                <span class="text-[10px] font-bold text-amber-200 leading-tight">+A (+1h Ref.)</span>
+                <span class="text-[10px] font-bold text-amber-200 leading-tight">${isPat ? 'N/A (PAT)' : '+A (+1h Ref.)'}</span>
               </label>
 
               <div>
@@ -901,6 +906,15 @@
         `;
       }).join('');
 
+      const partialOffHtml = (dObj.nonWorkItems || [])
+        .filter((it) => String(it.code || '').toUpperCase() !== 'PAT')
+        .map((it) => {
+          const c = String(it.code || '').toUpperCase();
+          const st = SHIFT_BADGE_STYLES[c] || { bg: '#1e293b', text: '#94a3b8', border: '#334155' };
+          return `<span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold"
+            style="background-color:${st.bg};color:${st.text};border:1px solid ${st.border};">${escapeHtml(c)}</span>`;
+        }).join('');
+
       return `
         <div data-day-iso="${dObj.dateISO}" class="bg-slate-900 border ${dObj.hasCustomEdit ? 'border-amber-500/50' : 'border-slate-800'} rounded-2xl p-3 space-y-2 transition">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -909,8 +923,9 @@
                 ${String(dayNum).padStart(2, '0')}
               </span>
               <div>
-                <div class="text-xs font-extrabold text-white flex items-center gap-1.5">
+                <div class="text-xs font-extrabold text-white flex items-center gap-1.5 flex-wrap">
                   <span>${wdShort}, ${String(dayNum).padStart(2, '0')}/${String(selectedMonth + 1).padStart(2, '0')}/${selectedYear}</span>
+                  ${partialOffHtml}
                   ${dObj.isT1PlusT3 ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 border border-purple-400/40 font-bold">Serviço Contínuo T1 + T3 +A</span>' : ''}
                   ${holidayName ? `<span class="text-[10px] text-rose-300 font-semibold">• ${escapeHtml(holidayName)}</span>` : ''}
                 </div>
@@ -1251,8 +1266,20 @@
                 <td class="p-2.5 text-slate-400">Opcional (+A)</td>
                 <td class="p-2.5 font-mono font-extrabold text-slate-300">0h00</td>
               </tr>
+              <tr>
+                <td class="p-2.5 font-extrabold text-amber-300">PAT (Plano Anual de Tiro)</td>
+                <td class="p-2.5">Depende do turno original</td>
+                <td class="p-2.5 font-mono">08:00 – 16:00 (editável)</td>
+                <td class="p-2.5 text-slate-400">N/A</td>
+                <td class="p-2.5 text-amber-200"><strong>Folga:</strong> todo o horário • <strong>T1/T2/Diurno:</strong> após 16h • <strong>T3:</strong> entrada até às 16h</td>
+              </tr>
             </tbody>
           </table>
+        </div>
+
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 space-y-1.5 text-xs text-slate-300">
+          <div class="font-extrabold text-sky-300">Gozos e Ausências em Dias com 2 Turnos (GF, GT, DC, AS, A)</div>
+          <p>Estes turnos funcionam de forma equivalente a Folga (<strong>O</strong>), mas num dia com <strong>2 turnos atribuídos</strong>, 1 registo substitui apenas <strong>um</strong> dos turnos; são necessários <strong>2 registos</strong> (ex.: 2× GF ou 2× GT) para substituir ambos os turnos do dia.</p>
         </div>
       </div>
     `;

@@ -1,4 +1,4 @@
-/* Horas EP — Exportação Excel (.xlsx), Mapa Oficial (JSZip) e PDF (v1.4.2) */
+/* Horas EP — Exportação Excel (.xlsx), Mapa Oficial (JSZip) e PDF (v1.4.3) */
 (function (global) {
   'use strict';
 
@@ -520,6 +520,10 @@
         const dObj = mSum.days[d - 1];
         if (!dObj) continue;
 
+        const partialOffItems = (dObj.nonWorkItems || []).filter(
+          (it) => String(it.code || '').trim().toUpperCase() !== 'PAT'
+        );
+
         if (dObj.blocks && dObj.blocks.length > 0) {
           const b0 = dObj.blocks[0];
           setCellString(r, baseCol, String(b0.excelCode || b0.code));
@@ -533,7 +537,17 @@
             if (b1.excelDeltaMin && b1.excelDeltaMin !== 0) {
               setCellNumber(r, baseCol + 3, Number(b1.excelDeltaMin));
             }
+          } else if (partialOffItems.length > 0) {
+            const offCode = String(partialOffItems[0].code || '').trim().toUpperCase();
+            if (offCode) {
+              setCellString(r, baseCol + 2, offCode);
+            }
           }
+        } else if (partialOffItems.length > 1) {
+          const c0 = String(partialOffItems[0].code || '').trim().toUpperCase();
+          const c1 = String(partialOffItems[1].code || '').trim().toUpperCase();
+          if (c0) setCellString(r, baseCol, c0);
+          if (c1) setCellString(r, baseCol + 2, c1);
         } else if (dObj.excelStatusCode || dObj.statusCode) {
           const stCode = String(dObj.excelStatusCode || dObj.statusCode).trim();
           if (stCode && stCode !== 'Sem escala') {

@@ -1,4 +1,4 @@
-/* Horas EP — Motor de Cálculo de Horas Normais, Extras e Exportação Excel (v1.4.0) */
+/* Horas EP — Motor de Cálculo de Horas Normais, Extras e Exportação Excel (v1.4.3) */
 (function (global) {
   'use strict';
 
@@ -349,11 +349,94 @@
       };
     });
 
+    // Cálculo de Horas para o turno PAT (Plano Anual de Tiro)
+    const patItems = nonWorkItems.filter((it) => String(it.code || '').toUpperCase() === 'PAT');
+    if (patItems.length > 0) {
+      const origItems = (typeof turnosReader.getOriginalDayItemsForElement === 'function')
+        ? turnosReader.getOriginalDayItemsForElement(elementId, dateISO)
+        : [];
+      const origCodes = origItems.map((it) => String(it.code || '').toUpperCase());
+
+      const origHasT3 = origCodes.includes('T3');
+      const origHasDayShift = origCodes.some((c) => ['T1', 'T2', 'DIURNO'].includes(c));
+      const origWasFolga = !origHasT3 && !origHasDayShift && !origCodes.includes('T0');
+
+      patItems.forEach((patIt, pIdx) => {
+        const blockKey = `PAT_${pIdx}`;
+        const ov = dayOverrides[blockKey] || dayOverrides.PAT || {};
+        const startStr = (ov.customStart && String(ov.customStart).trim()) ? String(ov.customStart).trim() : '08:00';
+        const endStr = (ov.customEnd && String(ov.customEnd).trim()) ? String(ov.customEnd).trim() : '16:00';
+
+        let startMin = timeStrToMinutes(startStr);
+        let endMin = timeStrToMinutes(endStr);
+        if (startMin === null) startMin = 480;
+        if (endMin === null) endMin = 960;
+        const normEnd = endMin < startMin ? (endMin + 1440) : endMin;
+
+        let patBaseMin = 0;
+        let patExtraMin = 0;
+
+        if (origWasFolga) {
+          // Folga original: todo o horário marcado do PAT conta como Horas Extras
+          patExtraMin = Math.max(0, normEnd - startMin);
+        } else if (origHasT3) {
+          // Dia de T3: conta como Horas Extras desde a entrada até às 16:00 (960 min)
+          patExtraMin = Math.max(0, Math.min(normEnd, 960) - startMin);
+        } else if (origHasDayShift) {
+          // Dia de serviço (T1, T2 ou Diurno): só conta como Extras o que ultrapassar as 16:00
+          patBaseMin = blocks.length === 0 ? 420 : 0;
+          patExtraMin = normEnd > 960 ? (normEnd - 960) : 0;
+        }
+
+        if (ov.customStart || ov.customEnd || ov.excelShiftOverride) {
+          hasCustomEdit = true;
+        }
+
+        dayBaseMinutes += patBaseMin;
+        dayExtraMinutes += patExtraMin;
+        dayTotalMinutes += (patBaseMin + patExtraMin);
+
+        blocks.push({
+          isWork: true,
+          code: 'PAT',
+          excelBaseCode: 'PAT',
+          autoExcelCode: 'PAT',
+          excelCode: (ov.excelShiftOverride && String(ov.excelShiftOverride).trim()) || 'PAT',
+          excelShiftOverride: (ov.excelShiftOverride && String(ov.excelShiftOverride).trim()) || '',
+          excelDeltaMin: 0,
+          label: 'Plano Anual de Tiro (PAT)',
+          diurnoMode: '',
+          startStr,
+          endStr,
+          defaultStart: '08:00',
+          defaultEnd: '16:00',
+          extraBeforeMin: 0,
+          extraAfterMin: patExtraMin,
+          hasMealBonus: false,
+          defaultMealBonus: false,
+          mealBonusMin: 0,
+          baseMinutes: patBaseMin,
+          extraMinutes: patExtraMin,
+          totalMinutes: patBaseMin + patExtraMin,
+          blockKey,
+          swapped: false,
+          ownerEl: null,
+          note: patIt.note || (origWasFolga ? 'PAT em Folga (Extras)' : (origHasT3 ? 'PAT em dia de T3 (Extras até 16h)' : 'PAT em serviço')),
+          isEdited: Boolean(ov.customStart || ov.customEnd || ov.excelShiftOverride)
+        });
+      });
+    }
+
+    const partialNonWorkCodes = nonWorkItems
+      .map((it) => String(it.code || '').trim().toUpperCase())
+      .filter((c) => c && c !== 'PAT');
+
     let statusLabel = 'Sem escala';
     let statusCode = '';
     let excelStatusCode = '';
     if (blocks.length > 0) {
-      statusCode = blocks.map((b) => b.excelCode).join(' + ');
+      const combinedCodes = [...blocks.map((b) => b.excelCode), ...partialNonWorkCodes];
+      statusCode = combinedCodes.join(' + ');
       statusLabel = statusCode;
     } else if (nonWorkItems.length > 0) {
       const firstNonWork = nonWorkItems[0];
@@ -363,9 +446,17 @@
         ? String(dayNonWorkOv.excelShiftOverride).trim()
         : statusCode;
       if (dayNonWorkOv.excelShiftOverride) hasCustomEdit = true;
+      const allSameCode = nonWorkItems.every((it) => String(it.code || '').trim().toUpperCase() === statusCode);
       if (statusCode === 'O') statusLabel = firstNonWork.swapFolga ? 'Folga (O • Troca)' : 'Folga (O)';
-      else if (NON_WORK_LABELS[statusCode]) statusLabel = `${NON_WORK_LABELS[statusCode]} (${statusCode})`;
-      else statusLabel = statusCode;
+      else if (nonWorkItems.length > 1 && allSameCode && NON_WORK_LABELS[statusCode]) {
+        statusLabel = `${NON_WORK_LABELS[statusCode]} (${nonWorkItems.length}× ${statusCode})`;
+      } else if (nonWorkItems.length > 1) {
+        statusLabel = nonWorkItems.map((it) => String(it.code || '').trim().toUpperCase()).join(' + ');
+      } else if (NON_WORK_LABELS[statusCode]) {
+        statusLabel = `${NON_WORK_LABELS[statusCode]} (${statusCode})`;
+      } else {
+        statusLabel = statusCode;
+      }
     }
 
     return {

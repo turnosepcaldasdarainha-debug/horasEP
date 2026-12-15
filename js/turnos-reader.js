@@ -1,4 +1,4 @@
-/* Horas EP — Motor de Leitura de Escalas e Trocas da Turnos EP (v1.4.0) */
+/* Horas EP — Motor de Leitura de Escalas e Trocas da Turnos EP (v1.4.3) */
 (function (global) {
   'use strict';
 
@@ -516,6 +516,10 @@
 
     function getComputedDayItemsForElement(elementId, dateISO) {
       const elId = Number(elementId);
+      const manualToday = getManualItemsForElement(elId, dateISO);
+      if (manualToday !== null && manualToday.some((it) => isAbsenceScheduleCode(it.code))) {
+        return manualToday.map((it) => ({ ...it }));
+      }
       let items = getItemsBeforeNormalSwaps(elId, dateISO).map((it) => ({ ...it }));
       const swapRules = Array.isArray(state.swapRules) ? state.swapRules : [];
 
@@ -624,10 +628,83 @@
       );
     }
 
+    function getOriginalDayItemsForElement(elementId, dateISO) {
+      const elId = Number(elementId);
+      const swapRules = Array.isArray(state.swapRules) ? state.swapRules : [];
+
+      let baseCode = null;
+      const schedules = Array.isArray(state.schedules) ? state.schedules : [];
+      for (let i = schedules.length - 1; i >= 0; i--) {
+        const sch = schedules[i];
+        if (Number(sch.elementId) !== elId) continue;
+        if (dateISO >= sch.startDate && dateISO <= sch.endDate) {
+          baseCode = resolveScheduleEntryShiftCode(sch, dateISO);
+          break;
+        }
+      }
+
+      let items = baseCode ? [{ code: baseCode, swapped: false, note: '' }] : [];
+
+      for (const rule of swapRules) {
+        if (!isRuleApproved(rule) || rule.category !== 'certas') continue;
+        if (dateISO < rule.startDate || dateISO > rule.endDate) continue;
+        items = applyCertaRuleToItems(rule, elId, dateISO, items);
+      }
+
+      for (const rule of swapRules) {
+        if (!isRuleApproved(rule) || rule.category !== 'normal') continue;
+        const el1 = Number(rule.el1);
+        const el2 = Number(rule.el2);
+        if (elId !== el1 && elId !== el2) continue;
+
+        const dataTroca = rule.startDate;
+        const dataDestroca = rule.endDate;
+        const shift1CodesList = parseShiftCodesList(rule.shiftCode1 || rule.shiftCode);
+        const rawShift2 = String(rule.shiftCode2 || rule.shiftCode || '');
+        const [turnoEl2Clean, shift2Source] = rawShift2.includes('|')
+          ? rawShift2.split('|')
+          : [rawShift2, (dataTroca === dataDestroca ? 'TROCA' : 'DESTROCA')];
+        const shift2CodesList = parseShiftCodesList(turnoEl2Clean);
+        const isSameDay = Boolean(dataDestroca && (shift2Source === 'TROCA' || dataTroca === dataDestroca));
+
+        if (isSameDay && dateISO === dataTroca && shift2CodesList.length > 0) {
+          if (elId === el1) {
+            items = items.filter((it) => it.code !== 'O');
+            shift2CodesList.forEach((sc2) => items.push({ code: sc2, swapped: true }));
+          } else if (elId === el2) {
+            items = items.filter((it) => !shift2CodesList.includes(it.code));
+            if (items.length === 0) items = [{ code: 'O', swapFolga: true }];
+          }
+        } else {
+          if (dateISO === dataTroca && shift1CodesList.length > 0) {
+            if (elId === el1) {
+              items = items.filter((it) => !shift1CodesList.includes(it.code));
+              if (items.length === 0) items = [{ code: 'O', swapFolga: true }];
+            } else if (elId === el2) {
+              items = items.filter((it) => it.code !== 'O');
+              shift1CodesList.forEach((sc1) => items.push({ code: sc1, swapped: true }));
+            }
+          }
+          if (dataDestroca && dateISO === dataDestroca && shift2CodesList.length > 0) {
+            if (elId === el1) {
+              items = items.filter((it) => it.code !== 'O');
+              shift2CodesList.forEach((sc2) => items.push({ code: sc2, swapped: true }));
+            } else if (elId === el2) {
+              items = items.filter((it) => !shift2CodesList.includes(it.code));
+              if (items.length === 0) items = [{ code: 'O', swapFolga: true }];
+            }
+          }
+        }
+      }
+
+      return items;
+    }
+
     return {
       state,
       getElementById,
       getDayItemsForElement,
+      getOriginalDayItemsForElement,
       getHolidayName,
       isWeekendOrHolidayDate
     };
