@@ -1,4 +1,4 @@
-/* Horas EP — Exportação Excel (.xlsx), Mapa Oficial (JSZip) e PDF (v1.4.3) */
+/* Horas EP — Exportação Excel (.xlsx), Mapa Oficial (JSZip) e PDF (v1.4.4) */
 (function (global) {
   'use strict';
 
@@ -487,19 +487,7 @@
     let matchedCount = 0;
     const unmatchedRows = [];
 
-    for (let r = 9; r <= maxRow; r++) {
-      const nameVal = readCellText(getCell(r, 1, false)).trim();
-      const srhVal = readCellText(getCell(r, 2, false)).trim();
-      if (!nameVal && !srhVal) continue;
-
-      const srhKey = normalizeSrh(srhVal);
-      const el = srhKey ? elementsBySrh.get(srhKey) : null;
-      if (!el) {
-        if (srhKey) unmatchedRows.push(`${nameVal || '—'} (SRH ${srhVal})`);
-        continue;
-      }
-
-      matchedCount++;
+    const fillElementShiftsOnRow = (r, el) => {
       const mSum = global.HorasEPHoursEngine.computeMonthSummaryForElement(
         turnosReader,
         el.id,
@@ -520,10 +508,6 @@
         const dObj = mSum.days[d - 1];
         if (!dObj) continue;
 
-        const partialOffItems = (dObj.nonWorkItems || []).filter(
-          (it) => String(it.code || '').trim().toUpperCase() !== 'PAT'
-        );
-
         if (dObj.blocks && dObj.blocks.length > 0) {
           const b0 = dObj.blocks[0];
           setCellString(r, baseCol, String(b0.excelCode || b0.code));
@@ -537,17 +521,7 @@
             if (b1.excelDeltaMin && b1.excelDeltaMin !== 0) {
               setCellNumber(r, baseCol + 3, Number(b1.excelDeltaMin));
             }
-          } else if (partialOffItems.length > 0) {
-            const offCode = String(partialOffItems[0].code || '').trim().toUpperCase();
-            if (offCode) {
-              setCellString(r, baseCol + 2, offCode);
-            }
           }
-        } else if (partialOffItems.length > 1) {
-          const c0 = String(partialOffItems[0].code || '').trim().toUpperCase();
-          const c1 = String(partialOffItems[1].code || '').trim().toUpperCase();
-          if (c0) setCellString(r, baseCol, c0);
-          if (c1) setCellString(r, baseCol + 2, c1);
         } else if (dObj.excelStatusCode || dObj.statusCode) {
           const stCode = String(dObj.excelStatusCode || dObj.statusCode).trim();
           if (stCode && stCode !== 'Sem escala') {
@@ -555,6 +529,80 @@
           }
         }
       }
+    };
+
+    // Verificar se o ficheiro já tem SRH preenchidos a partir da linha 9
+    let hasExistingSrh = false;
+    for (let r = 9; r <= maxRow; r++) {
+      const srhVal = readCellText(getCell(r, 2, false)).trim();
+      if (normalizeSrh(srhVal)) {
+        hasExistingSrh = true;
+        break;
+      }
+    }
+
+    if (hasExistingSrh) {
+      // Modo 1: Ficheiro já tem Nomes e SRH — cruzar por SRH preservando a ordem existente
+      for (let r = 9; r <= maxRow; r++) {
+        const nameVal = readCellText(getCell(r, 1, false)).trim();
+        const srhVal = readCellText(getCell(r, 2, false)).trim();
+        if (!nameVal && !srhVal) continue;
+
+        const srhKey = normalizeSrh(srhVal);
+        const el = srhKey ? elementsBySrh.get(srhKey) : null;
+        if (!el) {
+          if (srhKey) unmatchedRows.push(`${nameVal || '—'} (SRH ${srhVal})`);
+          continue;
+        }
+
+        matchedCount++;
+        fillElementShiftsOnRow(r, el);
+      }
+    } else {
+      // Modo 2: Ficheiro modelo vazio — chefias primeiro (por categoria) e restantes por ordem alfabética
+      const normalizeText = (s) =>
+        String(s || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .trim()
+          .toLowerCase();
+
+      const getOfficialCategoryRank = (el) => {
+        const cat = normalizeText(el && el.category);
+        if (cat.includes('comiss')) return 0;
+        if (cat.includes('chefe') && cat.includes('principal')) return 1;
+        if (cat.includes('chefe')) return 2;
+        return 3;
+      };
+
+      const sortedElements = [...(elements || [])]
+        .filter(Boolean)
+        .sort((a, b) => {
+          const rankA = getOfficialCategoryRank(a);
+          const rankB = getOfficialCategoryRank(b);
+          if (rankA !== rankB) return rankA - rankB;
+          return String(a.name || '').trim().localeCompare(String(b.name || '').trim(), 'pt', { sensitivity: 'base' });
+        });
+
+      let r = 9;
+      sortedElements.forEach((el) => {
+        const fullName = String(el.name || '').trim().toUpperCase();
+        const rawSrh = String(el.srh ?? '').trim();
+        setCellString(r, 1, fullName);
+        if (rawSrh) {
+          if (/^\d+$/.test(rawSrh)) {
+            setCellNumber(r, 2, Number(rawSrh));
+          } else {
+            setCellString(r, 2, rawSrh);
+          }
+        } else {
+          clearCell(getCell(r, 2, false));
+        }
+
+        matchedCount++;
+        fillElementShiftsOnRow(r, el);
+        r++;
+      });
     }
 
     // Remover calcChain.xml e respetivas referências para o Excel reconstruir o cálculo sem avisos de reparação
