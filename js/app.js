@@ -1,4 +1,4 @@
-/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.4.3) */
+/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.4.7) */
 (function (global) {
   'use strict';
 
@@ -83,10 +83,19 @@
     return HorasEPTurnosReader.getFirstAndLastName(fullName);
   }
 
+  function getDisplayName(el) {
+    if (HorasEPTurnosReader && typeof HorasEPTurnosReader.getElementDisplayName === 'function') {
+      return HorasEPTurnosReader.getElementDisplayName(el);
+    }
+    if (!el) return '';
+    const usual = String(el.usualName || '').trim();
+    return usual || getFirstAndLastName(el.name);
+  }
+
   function formatElementShortLabel(el) {
     if (!el) return '';
     const nr = el.scaleNum ? `[${el.scaleNum}] ` : '';
-    return `${nr}${getFirstAndLastName(el.name)}`;
+    return `${nr}${getDisplayName(el)}`;
   }
 
   function resolveUserRoleLevel(account, isGuestAccount) {
@@ -182,6 +191,7 @@
           email: String(el.email).trim(),
           password: String(el.password || ''),
           name: el.name,
+          usualName: el.usualName || '',
           scaleNum: el.scaleNum || '',
           srh: el.srh || '',
           roleLevel: resolveUserRoleLevel(el, false),
@@ -200,6 +210,7 @@
           email: String(g.email).trim(),
           password: String(g.password || ''),
           name: g.name,
+          usualName: g.usualName || '',
           scaleNum: '',
           srh: '',
           roleLevel: '3',
@@ -301,10 +312,22 @@
           updateSyncStatusIndicator('synced');
         }
 
-        if (currentUser && !currentUser.isGuest && turnosState) {
-          const me = (turnosState.elements || []).find((e) => Number(e.id) === Number(currentUser.id));
-          if (me) {
-            currentUser.roleLevel = resolveUserRoleLevel(me, false);
+        if (currentUser && turnosState) {
+          if (!currentUser.isGuest) {
+            const me = (turnosState.elements || []).find((e) => Number(e.id) === Number(currentUser.id));
+            if (me) {
+              currentUser.roleLevel = resolveUserRoleLevel(me, false);
+              currentUser.name = me.name;
+              currentUser.usualName = me.usualName || '';
+              saveSession(currentUser);
+            }
+          } else {
+            const mg = (turnosState.guests || []).find((g) => Number(g.id) === Number(currentUser.id));
+            if (mg) {
+              currentUser.name = mg.name;
+              currentUser.usualName = mg.usualName || '';
+              saveSession(currentUser);
+            }
           }
         }
 
@@ -344,7 +367,7 @@
 
     const userNameEl = document.getElementById('headerUserName');
     const userRoleEl = document.getElementById('headerUserRole');
-    if (userNameEl) userNameEl.textContent = getFirstAndLastName(currentUser.name);
+    if (userNameEl) userNameEl.textContent = getDisplayName(currentUser);
     if (userRoleEl) userRoleEl.innerHTML = getRoleBadgeHTML(currentUser.roleLevel);
 
     const canSync = canSyncManual();
@@ -567,7 +590,7 @@
 
     if (q) {
       rowsData = rowsData.filter(({ el }) => {
-        const hay = `${el.scaleNum || ''} ${el.srh || ''} ${el.name || ''} ${el.scaleName || ''} ${el.category || ''}`.toLowerCase();
+        const hay = `${el.scaleNum || ''} ${el.srh || ''} ${el.name || ''} ${el.usualName || ''} ${el.scaleName || ''} ${el.category || ''}`.toLowerCase();
         return hay.includes(q);
       });
     }
@@ -840,7 +863,7 @@
                 <span class="text-[11px] font-semibold text-slate-300">${escapeHtml(blk.label)}</span>
                 ${patNoteBadge}
                 ${deltaBadge}
-                ${blk.swapped ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-bold">↻ Troca${blk.ownerEl ? ` (${escapeHtml(getFirstAndLastName(blk.ownerEl.name))})` : ''}</span>` : ''}
+                ${blk.swapped ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-bold">↻ Troca${blk.ownerEl ? ` (${escapeHtml(getDisplayName(blk.ownerEl))})` : ''}</span>` : ''}
                 ${blk.isEdited ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40 font-bold">✏️ Editado</span>` : ''}
               </div>
               <div class="text-[11px] font-mono">
@@ -1325,6 +1348,7 @@
       email: String(account.email).trim(),
       password: storedPass,
       name: account.name,
+      usualName: account.usualName || '',
       scaleNum: el ? (el.scaleNum || '') : '',
       srh: el ? (el.srh || '') : '',
       roleLevel,
@@ -1333,7 +1357,7 @@
 
     document.getElementById('loginOverlay')?.classList.add('hidden');
     renderAllViews();
-    showToast(`Bem-vindo, ${getFirstAndLastName(account.name)}!`);
+    showToast(`Bem-vindo, ${getDisplayName(account)}!`);
   }
 
   document.addEventListener('DOMContentLoaded', async () => {

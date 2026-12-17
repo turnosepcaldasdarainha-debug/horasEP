@@ -1,4 +1,4 @@
-/* Horas EP / Turnos EP — Motor de Leitura de Escalas e Trocas (v1.4.6 — Alinhado com suporte a Elemento 0) */
+/* Horas EP / Turnos EP — Motor de Leitura de Escalas e Trocas (v1.4.7 — Nome habitual c/ fallback 1º e último nome) */
 (function (global) {
   'use strict';
 
@@ -135,6 +135,13 @@
     const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
     if (parts.length <= 1) return parts[0] || '';
     return `${parts[0]} ${parts[parts.length - 1]}`;
+  }
+
+  function getElementDisplayName(el) {
+    if (!el) return '';
+    const usual = String(el.usualName || '').trim();
+    if (usual) return usual;
+    return getFirstAndLastName(el.name);
   }
 
   function createTurnosReader(turnosState) {
@@ -289,13 +296,13 @@
       const d = diffDays(rule.startDate, dateISO);
       const phase = mod(d, 6);
 
-      const placeholder0 = { id: 0, name: 'Elemento 0', scaleNum: '', scaleName: 'Elemento 0' };
+      const placeholder0 = { id: 0, name: 'Elemento 0', scaleNum: '', scaleName: 'Elemento 0', usualName: 'Elemento 0' };
       const objA = elA === 0 ? placeholder0 : getElementById(elA);
       const objB = elB === 0 ? placeholder0 : getElementById(elB);
       const objC = elC === 0 ? placeholder0 : getElementById(elC);
-      const nameA = elA === 0 ? 'Elemento 0' : (objA ? getFirstAndLastName(objA.name) : 'A');
-      const nameB = elB === 0 ? 'Elemento 0' : (objB ? getFirstAndLastName(objB.name) : 'B');
-      const nameC = elC === 0 ? 'Elemento 0' : (objC ? getFirstAndLastName(objC.name) : 'C');
+      const nameA = elA === 0 ? 'Elemento 0' : (objA ? getElementDisplayName(objA) : 'A');
+      const nameB = elB === 0 ? 'Elemento 0' : (objB ? getElementDisplayName(objB) : 'B');
+      const nameC = elC === 0 ? 'Elemento 0' : (objC ? getElementDisplayName(objC) : 'C');
       const curElObj = getElementById(elId);
 
       const setRestFromSwap = (noteText, coveringEl = null, ownerEl = curElObj, swappedShiftCode = '') => {
@@ -545,8 +552,8 @@
 
         const e1Obj = getElementById(el1);
         const e2Obj = getElementById(el2);
-        const name1 = e1Obj ? getFirstAndLastName(e1Obj.name) : 'El.1';
-        const name2 = e2Obj ? getFirstAndLastName(e2Obj.name) : 'El.2';
+        const name1 = e1Obj ? getElementDisplayName(e1Obj) : 'El.1';
+        const name2 = e2Obj ? getElementDisplayName(e2Obj) : 'El.2';
 
         const dataTroca = rule.startDate;
         const dataDestroca = rule.endDate;
@@ -732,6 +739,7 @@
     diffDays,
     getHolidayName,
     isWeekendOrHolidayDate,
-    getFirstAndLastName
+    getFirstAndLastName,
+    getElementDisplayName
   };
 })(window);

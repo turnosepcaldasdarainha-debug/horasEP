@@ -1,5 +1,5 @@
-/* Service Worker — Horas EP v1.4.6 */
-const CACHE_NAME = 'horas-ep-cache-v1-4-6';
+/* Service Worker — Horas EP v1.4.7 */
+const CACHE_NAME = 'horas-ep-cache-v1-4-7';
 
 const CORE_ASSETS = [
   './',
@@ -14,11 +14,11 @@ const CORE_ASSETS = [
   './icon-512.png?v=1.4.6',
   './css/app.css',
   './css/app.css?v=1.4.6',
-  './js/turnos-reader.js?v=1.4.6',
+  './js/turnos-reader.js?v=1.4.7',
   './js/hours-engine.js?v=1.4.6',
   './js/drive-sync.js?v=1.4.6',
   './js/exports.js?v=1.4.6',
-  './js/app.js?v=1.4.6'
+  './js/app.js?v=1.4.7'
 ];
 
 self.addEventListener('install', (event) => {
