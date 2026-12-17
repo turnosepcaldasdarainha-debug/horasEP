@@ -1,4 +1,4 @@
-/* Horas EP — Motor de Cálculo de Horas Normais, Extras e Exportação Excel (v1.4.3) */
+/* Horas EP — Motor de Cálculo de Horas Normais, Extras e Exportação Excel (v1.4.6) */
 (function (global) {
   'use strict';
 
@@ -11,7 +11,7 @@
       officialEndMin: 480,
       baseStartMin: 0,
       baseEndMin: 480,
-      defaultStart: '00:00',
+      defaultStart: '23:45',
       defaultEnd: '08:15',
       defaultMealBonus: true,
       mealBonusMin: 60,
@@ -25,7 +25,7 @@
       officialEndMin: 960,
       baseStartMin: 480,
       baseEndMin: 960,
-      defaultStart: '08:00',
+      defaultStart: '07:45',
       defaultEnd: '16:00',
       defaultMealBonus: false,
       mealBonusMin: 0,
@@ -39,7 +39,7 @@
       officialEndMin: 1140,
       baseStartMin: 480,
       baseEndMin: 960,
-      defaultStart: '08:00',
+      defaultStart: '07:45',
       defaultEnd: '19:15',
       defaultMealBonus: false,
       mealBonusMin: 0,
@@ -53,7 +53,7 @@
       officialEndMin: 1440,
       baseStartMin: 960,
       baseEndMin: 1440,
-      defaultStart: '16:00',
+      defaultStart: '15:45',
       defaultEnd: '00:00',
       defaultMealBonus: true,
       mealBonusMin: 60,
@@ -67,7 +67,7 @@
       officialEndMin: 960,
       baseStartMin: 480,
       baseEndMin: 960,
-      defaultStart: '08:00',
+      defaultStart: '07:45',
       defaultEnd: '16:00',
       defaultMealBonus: false,
       mealBonusMin: 0,
@@ -78,7 +78,7 @@
           label: 'Diurno R0 (08-16)',
           officialStartMin: 480,
           officialEndMin: 960,
-          defaultStart: '08:00',
+          defaultStart: '07:45',
           defaultEnd: '16:00'
         },
         '08-17': {
@@ -86,7 +86,7 @@
           label: 'Diurno R0+1 (08-17)',
           officialStartMin: 480,
           officialEndMin: 1020,
-          defaultStart: '08:00',
+          defaultStart: '07:45',
           defaultEnd: '17:00'
         },
         '08-18': {
@@ -94,7 +94,7 @@
           label: 'Diurno R0+2 (08-18)',
           officialStartMin: 480,
           officialEndMin: 1080,
-          defaultStart: '08:00',
+          defaultStart: '07:45',
           defaultEnd: '18:00'
         },
         '08-19': {
@@ -102,7 +102,7 @@
           label: 'Diurno R0+3 (08-19)',
           officialStartMin: 480,
           officialEndMin: 1140,
-          defaultStart: '08:00',
+          defaultStart: '07:45',
           defaultEnd: '19:00'
         },
         '09-17': {
