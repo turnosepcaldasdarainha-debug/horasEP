@@ -1,4 +1,4 @@
-/* Horas EP — Motor de Leitura de Escalas e Trocas da Turnos EP (v1.4.5) */
+/* Horas EP / Turnos EP — Motor de Leitura de Escalas e Trocas (v1.4.6 — Alinhado com suporte a Elemento 0) */
 (function (global) {
   'use strict';
 
@@ -280,21 +280,22 @@
     }
 
     function applyCertaRuleToItems(rule, elId, dateISO, currentItems) {
-      const elA = Number(rule.elA);
-      const elB = Number(rule.elB);
-      const elC = Number(rule.elC);
-      if (elId !== elA && elId !== elB && elId !== elC) return currentItems;
+      const elA = Number(rule.elA || 0);
+      const elB = Number(rule.elB || 0);
+      const elC = Number(rule.elC || 0);
+      if (elId <= 0 || (elId !== elA && elId !== elB && elId !== elC)) return currentItems;
 
       let items = [];
       const d = diffDays(rule.startDate, dateISO);
       const phase = mod(d, 6);
 
-      const objA = getElementById(elA);
-      const objB = getElementById(elB);
-      const objC = getElementById(elC);
-      const nameA = objA ? getFirstAndLastName(objA.name) : 'A';
-      const nameB = objB ? getFirstAndLastName(objB.name) : 'B';
-      const nameC = objC ? getFirstAndLastName(objC.name) : 'C';
+      const placeholder0 = { id: 0, name: 'Elemento 0', scaleNum: '', scaleName: 'Elemento 0' };
+      const objA = elA === 0 ? placeholder0 : getElementById(elA);
+      const objB = elB === 0 ? placeholder0 : getElementById(elB);
+      const objC = elC === 0 ? placeholder0 : getElementById(elC);
+      const nameA = elA === 0 ? 'Elemento 0' : (objA ? getFirstAndLastName(objA.name) : 'A');
+      const nameB = elB === 0 ? 'Elemento 0' : (objB ? getFirstAndLastName(objB.name) : 'B');
+      const nameC = elC === 0 ? 'Elemento 0' : (objC ? getFirstAndLastName(objC.name) : 'C');
       const curElObj = getElementById(elId);
 
       const setRestFromSwap = (noteText, coveringEl = null, ownerEl = curElObj, swappedShiftCode = '') => {
