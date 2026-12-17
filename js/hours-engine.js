@@ -1,4 +1,4 @@
-/* Horas EP — Motor de Cálculo de Horas Normais, Extras e Exportação Excel (v1.4.6) */
+/* Horas EP — Motor de Cálculo de Horas Normais, Extras e Exportação Excel (v1.4.8) */
 (function (global) {
   'use strict';
 
@@ -191,7 +191,9 @@
       : '';
 
     const modeObj = (code === 'DIURNO' && diurnoMode && rule.modes[diurnoMode]) ? rule.modes[diurnoMode] : null;
-    const defStart = modeObj ? modeObj.defaultStart : rule.defaultStart;
+    const defStart = (code === 'T3' && options.isContinuousAfterT1)
+      ? '16:00'
+      : (modeObj ? modeObj.defaultStart : rule.defaultStart);
     const defEnd = modeObj ? modeObj.defaultEnd : rule.defaultEnd;
     const officialStartMin = modeObj ? modeObj.officialStartMin : rule.officialStartMin;
     const officialEndMin = modeObj ? modeObj.officialEndMin : rule.officialEndMin;
