@@ -1,29 +1,24 @@
-/* Horas EP — Sincronização com Google Apps Script (v1.4.0) */
+/* Horas EP — Sincronização Supabase (Drop-in para drive-sync.js) */
 (function (global) {
   'use strict';
+
+  const SUPABASE_URL = 'https://zauzqdnppzayqwngpaog.supabase.co';
+  const SUPABASE_KEY = 'sb_publishable_gX5hkGh8Ny3tnL2FBDJ-XA_sezNpsM7';
 
   const CFG_KEY = 'horas_ep_apps_script_cfg_v1';
   const LOCAL_HOURS_KEY = 'horas_ep_overrides_v1';
   const LOCAL_TURNOS_CACHE_KEY = 'horas_ep_turnos_cache_v1';
 
-  const DEFAULT_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyhES5vW4NKia7WdY8czF-CadZiViqZSixm0RKBe46JwwqKgPQoWurJjHHX2GfEov4pUA/exec';
-  const DEFAULT_SECRET = 'k9mP2vL8xQ4nR7zT1wY6jH3';
+  const db = (typeof window !== 'undefined' && window.supabase)
+    ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+    : null;
 
   function loadCfg() {
-    try {
-      const raw = localStorage.getItem(CFG_KEY);
-      if (!raw) {
-        return { execUrl: DEFAULT_APPS_SCRIPT_URL, secret: DEFAULT_SECRET, lastSyncAt: '' };
-      }
-      const p = JSON.parse(raw);
-      return {
-        execUrl: String(p.execUrl || DEFAULT_APPS_SCRIPT_URL).trim() || DEFAULT_APPS_SCRIPT_URL,
-        secret: String(p.secret || DEFAULT_SECRET).trim() || DEFAULT_SECRET,
-        lastSyncAt: String(p.lastSyncAt || '')
-      };
-    } catch (e) {
-      return { execUrl: DEFAULT_APPS_SCRIPT_URL, secret: DEFAULT_SECRET, lastSyncAt: '' };
-    }
+    return {
+      execUrl: SUPABASE_URL,
+      secret: 'supabase-active',
+      lastSyncAt: ''
+    };
   }
 
   function saveCfg(cfg) {
@@ -97,138 +92,117 @@
     } catch (e) {}
   }
 
-  function extractTurnosStateFromResponse(json) {
-    const data = json && json.data ? json.data : null;
-    if (!data || typeof data !== 'object') return null;
-
-    if (data.extra && data.extra.turnosEpState && typeof data.extra.turnosEpState === 'object') {
-      const inner = data.extra.turnosEpState;
-      return {
-        ...inner,
-        elements: (Array.isArray(inner.elements) && inner.elements.length > 0)
-          ? inner.elements
-          : (Array.isArray(data.team) ? data.team : []),
-        schedules: (Array.isArray(inner.schedules) && inner.schedules.length > 0)
-          ? inner.schedules
-          : (Array.isArray(data.schedules) ? data.schedules : []),
-        swapRules: (Array.isArray(inner.swapRules) && inner.swapRules.length > 0)
-          ? inner.swapRules
-          : (Array.isArray(data.swaps) ? data.swaps : [])
-      };
-    }
-
-    if (Array.isArray(data.elements)) return data;
-
-    return {
-      elements: Array.isArray(data.team) ? data.team : [],
-      schedules: Array.isArray(data.schedules) ? data.schedules : [],
-      swapRules: Array.isArray(data.swaps) ? data.swaps : [],
-      manualOverrides: {},
-      guests: []
-    };
-  }
-
-  async function postJsonAction(execUrl, payloadObj) {
-    const res = await fetch(execUrl, {
-      method: 'POST',
-      mode: 'cors',
-      redirect: 'follow',
-      cache: 'no-store',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payloadObj)
-    });
-
-    const rawText = await res.text();
-    let json = null;
-    try {
-      json = rawText ? JSON.parse(rawText) : null;
-    } catch (e) {
-      throw new Error(`Resposta inválida do Apps Script (HTTP ${res.status})`);
-    }
-
-    if (!res.ok || !json || json.ok === false) {
-      throw new Error((json && json.error) || `Erro HTTP ${res.status}`);
-    }
-    return json;
-  }
-
   async function fetchTurnosAndHoursFromDrive() {
-    const cfg = loadCfg();
-    if (!cfg.execUrl || !cfg.secret) {
-      throw new Error('Chave secreta (APP_SECRET) não configurada.');
+    if (!db) {
+      throw new Error('Biblioteca do Supabase não carregada no index.html.');
     }
 
-    const jsonTurnos = await postJsonAction(cfg.execUrl, {
-      key: cfg.secret,
-      secret: cfg.secret,
-      action: 'load_data'
+    const [
+      resEl,
+      resGuests,
+      resSch,
+      resSwaps,
+      resManual,
+      resHoursMeta
+    ] = await Promise.all([
+      db.from('elements').select('*'),
+      db.from('guests').select('*'),
+      db.from('schedules').select('*'),
+      db.from('swap_rules').select('*'),
+      db.from('manual_overrides').select('*'),
+      db.from('app_meta').select('*').eq('key', 'horas_ep_data').maybeSingle()
+    ]);
+
+    for (const r of [resEl, resGuests, resSch, resSwaps, resManual, resHoursMeta]) {
+      if (r.error) throw r.error;
+    }
+
+    const elements = (resEl.data || []).map((r) => ({
+      id: Number(r.id),
+      name: r.name || '',
+      category: r.category || 'Guarda',
+      scaleNum: r.scale_num || '',
+      scaleName: r.scale_name || '',
+      usualName: r.usual_name || '',
+      srh: r.srh || '',
+      email: r.email || '',
+      level: r.level || '3',
+      password: r.password || ''
+    }));
+
+    const guests = (resGuests.data || []).map((g) => ({
+      id: Number(g.id),
+      name: g.name || '',
+      email: g.email || '',
+      notes: g.notes || '',
+      password: g.password || '',
+      level: g.level || '4',
+      hostElementId: g.host_element_id ? Number(g.host_element_id) : null,
+      preferredElementId: g.preferred_element_id ? Number(g.preferred_element_id) : null,
+      createdByLevel: g.created_by_level || '3'
+    }));
+
+    const schedules = (resSch.data || []).map((s) => ({
+      id: Number(s.id),
+      elementId: Number(s.element_id),
+      startDate: s.start_date,
+      endDate: s.end_date,
+      startCycleIndex: /^\d+$/.test(String(s.start_cycle_index)) ? Number(s.start_cycle_index) : s.start_cycle_index,
+      autoRolling: Boolean(s.auto_rolling)
+    }));
+
+    const swapRules = (resSwaps.data || []).map((r) => r.data).filter(Boolean);
+
+    const manualOverrides = {};
+    (resManual.data || []).forEach((m) => {
+      manualOverrides[m.override_key] = Array.isArray(m.items) ? m.items : [];
     });
 
-    const turnosState = extractTurnosStateFromResponse(jsonTurnos);
-    if (turnosState) {
-      saveCachedTurnosState(turnosState);
-    }
+    const turnosState = {
+      elements,
+      guests,
+      schedules,
+      swapRules,
+      manualOverrides,
+      shiftSchemaVersion: 3
+    };
+    saveCachedTurnosState(turnosState);
 
-    let remoteHours = null;
-    try {
-      const jsonHours = await postJsonAction(cfg.execUrl, {
-        key: cfg.secret,
-        secret: cfg.secret,
-        action: 'gethours'
-      });
-      if (jsonHours && jsonHours.hoursData && typeof jsonHours.hoursData === 'object') {
-        remoteHours = normalizeHoursPayload({
-          ...jsonHours.hoursData,
-          _updatedAt: Number(jsonHours._updatedAt || jsonHours.hoursData._updatedAt || 0) || 0
-        });
-      }
-    } catch (e) {
-      if (jsonTurnos && jsonTurnos.hoursData && typeof jsonTurnos.hoursData === 'object') {
-        remoteHours = normalizeHoursPayload(jsonTurnos.hoursData);
-      }
-    }
-
-    cfg.lastSyncAt = new Date().toLocaleString('pt-PT');
-    saveCfg(cfg);
+    const remoteHours = (resHoursMeta.data && resHoursMeta.data.value)
+      ? normalizeHoursPayload(resHoursMeta.data.value)
+      : null;
 
     return { turnosState, remoteHours };
   }
 
   async function pushHoursToDrive(hoursState) {
-    const cfg = loadCfg();
-    if (!cfg.execUrl || !cfg.secret) {
-      return { ok: false, remoteSaved: false, error: 'APP_SECRET não configurada' };
+    if (!db) {
+      return { ok: false, remoteSaved: false, error: 'Biblioteca Supabase não carregada' };
     }
 
     const clean = normalizeHoursPayload(hoursState);
     const clientTs = Number(clean._updatedAt) || Date.now();
     const payload = {
-      key: cfg.secret,
-      secret: cfg.secret,
-      action: 'saveHours',
-      hoursData: {
-        ...clean,
-        _updatedAt: clientTs
-      }
+      ...clean,
+      _updatedAt: clientTs
     };
 
     try {
-      const json = await postJsonAction(cfg.execUrl, payload);
-      if (json && json.hoursSaved) {
-        cfg.lastSyncAt = new Date().toLocaleString('pt-PT');
-        saveCfg(cfg);
-        const serverTs = Math.max(clientTs, Number(json._updatedAt || 0) || 0);
-        return {
-          ok: true,
-          remoteSaved: true,
-          updatedAt: serverTs,
-          hoursData: json.hoursData ? normalizeHoursPayload(json.hoursData) : null
-        };
-      }
+      const { error } = await db
+        .from('app_meta')
+        .upsert([{
+          key: 'horas_ep_data',
+          value: payload,
+          updated_at: new Date().toISOString()
+        }], { onConflict: 'key' });
+
+      if (error) throw error;
+
       return {
         ok: true,
-        remoteSaved: false,
-        error: (json && json.error) || 'Apps Script não devolveu hoursSaved: true'
+        remoteSaved: true,
+        updatedAt: clientTs,
+        hoursData: payload
       };
     } catch (e) {
       return { ok: false, remoteSaved: false, error: e.message || String(e) };
@@ -236,8 +210,8 @@
   }
 
   global.HorasEPDriveSync = {
-    DEFAULT_APPS_SCRIPT_URL,
-    DEFAULT_SECRET,
+    DEFAULT_APPS_SCRIPT_URL: SUPABASE_URL,
+    DEFAULT_SECRET: 'supabase-active',
     loadCfg,
     saveCfg,
     loadLocalHoursState,
