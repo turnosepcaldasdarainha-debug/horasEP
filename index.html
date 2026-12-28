@@ -16,18 +16,11 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./css/app.css?v=1.4.6" />
-  <style>
-    .masked-secret-input {
-      -webkit-text-security: disc;
-      text-security: disc;
-    }
-  </style>
 </head>
 <body class="bg-slate-950 text-slate-100 flex flex-col h-[100dvh] overflow-hidden select-none">
 
@@ -70,7 +63,7 @@
           </div>
 
           <div class="text-xs text-sky-200 bg-sky-950/60 border border-sky-700/60 rounded-xl px-3 py-2">
-            <span id="loginSyncStatusText">⏳ A ler escalas e trocas da Turnos EP no Drive...</span>
+            <span id="loginSyncStatusText">⏳ A ler escalas e trocas da Turnos EP na Supabase...</span>
           </div>
 
           <p id="loginErrorText" class="hidden text-xs text-rose-400 bg-rose-950/50 border border-rose-800/60 rounded-xl px-3 py-2"></p>
@@ -90,7 +83,7 @@
           </div>
 
           <div class="pt-1 text-center text-[10px] text-slate-500">
-            Horas EP v1.4.7 • Corpo da Guarda Prisional • Caldas da Rainha
+            Horas EP v1.4.8 • Corpo da Guarda Prisional • Caldas da Rainha
           </div>
         </form>
       </div>
@@ -105,7 +98,7 @@
         <div class="min-w-0">
           <div class="flex items-center gap-1.5">
             <span class="font-extrabold text-sm text-white tracking-tight">Horas EP</span>
-            <span id="syncStatusBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Drive</span>
+            <span id="syncStatusBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Supabase</span>
           </div>
           <div class="flex items-center gap-1.5 mt-0.5">
             <span id="headerUserName" class="text-[11px] font-bold text-slate-300 truncate"></span>
@@ -122,14 +115,9 @@
           class="bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-extrabold text-white focus:outline-none focus:border-sky-500">
         </select>
 
-        <button id="btnManualSync" type="button" title="Atualizar escalas e trocas da Turnos EP no Drive"
+        <button id="btnManualSync" type="button" title="Atualizar escalas e trocas da Turnos EP na Supabase"
           class="px-2.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-200 text-xs font-extrabold transition">
           🔄 Sync
-        </button>
-
-        <button id="btnOpenScriptCfg" type="button" title="Configurar ligação Google Apps Script"
-          class="hidden px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold transition">
-          ⚙️
         </button>
 
         <button id="btnSwitchUser" type="button" title="Mudar de Utilizador / Sair"
@@ -179,40 +167,6 @@
     </div>
   </div>
 
-  <!-- ==================== MODAL CONFIGURAÇÃO APPS SCRIPT (NÍVEL 1 ADMIN) ==================== -->
-  <div id="scriptCfgModal" class="fixed inset-0 bg-black/75 z-[80] hidden flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-700 w-full max-w-md rounded-3xl overflow-hidden shadow-2xl">
-      <div class="p-4 border-b border-slate-800 flex items-center justify-between">
-        <div>
-          <h3 class="font-extrabold text-base text-white">Ligação Google Drive (Apps Script)</h3>
-          <p class="text-xs text-slate-400">Lê escalas_drive_data.json e guarda horas_ep_data.json</p>
-        </div>
-        <button id="btnCloseScriptCfg" type="button" class="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white">✕</button>
-      </div>
-      <div class="p-4 space-y-3 text-xs">
-        <div>
-          <label for="cfgExecUrlInput" class="block text-[11px] font-semibold text-slate-300 mb-1">URL Apps Script (/exec)</label>
-          <input id="cfgExecUrlInput" type="url" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-slate-100" />
-        </div>
-        <div>
-          <label for="cfgSecretInput" class="block text-[11px] font-semibold text-slate-300 mb-1">Chave Secreta (APP_SECRET)</label>
-          <div class="flex gap-1.5">
-            <input id="cfgSecretInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other"
-              placeholder="Introduza a APP_SECRET definida nas Script Properties"
-              class="masked-secret-input flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-slate-100" />
-            <button type="button"
-              onclick="var i=document.getElementById('cfgSecretInput');if(i){i.classList.toggle('masked-secret-input');this.textContent=i.classList.contains('masked-secret-input')?'👁️':'🙈';}"
-              class="px-2.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-200 hover:bg-slate-700 shrink-0"
-              title="Mostrar/ocultar chave">👁️</button>
-          </div>
-        </div>
-        <button id="btnSaveScriptCfg" type="button" class="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold">
-          💾 Guardar e Sincronizar
-        </button>
-      </div>
-    </div>
-  </div>
-
   <input id="officialExcelTemplateInput" type="file" accept=".xlsx" class="hidden" />
   <div id="toastMessage" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[95] hidden bg-slate-800 border border-slate-600 text-white px-4 py-2.5 rounded-2xl shadow-xl text-xs font-semibold max-w-[92vw] text-center"></div>
 
@@ -220,7 +174,7 @@
   <script src="./js/hours-engine.js?v=1.4.6"></script>
   <script src="./js/drive-sync.js?v=1.4.6"></script>
   <script src="./js/exports.js?v=1.4.6"></script>
-  <script src="./js/app.js?v=1.4.7"></script>
+  <script src="./js/app.js?v=1.4.8"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {

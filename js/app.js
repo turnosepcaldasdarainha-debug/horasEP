@@ -1,4 +1,4 @@
-/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.4.7) */
+/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.4.8) */
 (function (global) {
   'use strict';
 
@@ -115,10 +115,6 @@
   }
 
   function isAdminLevel1() {
-    return getRole() === '1';
-  }
-
-  function hasDriveConfigAccess() {
     return getRole() === '1';
   }
 
@@ -261,7 +257,7 @@
       el.textContent = '⏳ A sincronizar...';
       el.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/40';
     } else if (state === 'synced') {
-      el.textContent = '☁️ Drive OK';
+      el.textContent = '☁️ Supabase OK';
       el.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40';
     } else if (state === 'local_only') {
       el.textContent = '💾 Guardado local';
@@ -272,7 +268,7 @@
     }
   }
 
-  async function syncAllFromDrive(showFeedback = false) {
+  async function syncAllFromSupabase(showFeedback = false) {
     if (inFlightSyncPromise) {
       return inFlightSyncPromise;
     }
@@ -331,7 +327,7 @@
           }
         }
 
-        if (showFeedback) showToast('✅ Escalas, trocas e horas atualizadas do Drive!');
+        if (showFeedback) showToast('✅ Escalas, trocas e horas atualizadas da Supabase!');
         return { ok: true, error: '' };
       } catch (err) {
         const cached = HorasEPDriveSync.loadCachedTurnosState();
@@ -341,7 +337,7 @@
         }
         updateSyncStatusIndicator('offline');
         const errMsg = err && err.message ? err.message : String(err);
-        if (showFeedback) showToast(`⚠️ Aviso Drive: ${errMsg}`);
+        if (showFeedback) showToast(`⚠️ Aviso Supabase: ${errMsg}`);
         return { ok: Boolean(turnosState), error: errMsg, offlineFallback: Boolean(turnosState) };
       } finally {
         inFlightSyncPromise = null;
@@ -375,11 +371,6 @@
     const btnSync = document.getElementById('btnManualSync');
     if (syncBadge) syncBadge.classList.toggle('hidden', !canSync);
     if (btnSync) btnSync.classList.toggle('hidden', !canSync);
-
-    document.getElementById('btnOpenScriptCfg')?.classList.toggle('hidden', !hasDriveConfigAccess());
-    if (!hasDriveConfigAccess()) {
-      document.getElementById('scriptCfgModal')?.classList.add('hidden');
-    }
 
     const showRolesTab = canManageRoles();
     const tabRolesBtn = document.getElementById('tabBtnGraduados');
@@ -561,7 +552,7 @@
         renderAllViews();
         const res = await persistHoursStateAndSync(true);
         if (res && res.remoteSaved) {
-          showToast('☁️ Horário habitual de Diurno guardado no Drive.');
+          showToast('☁️ Horário habitual de Diurno guardado na Supabase.');
         } else {
           showToast('💾 Horário de Diurno guardado localmente.');
         }
@@ -816,9 +807,6 @@
       const isWeekend = dow === 0 || dow === 6;
       const holidayName = turnosReader.getHolidayName(dObj.dateISO);
 
-      const ovKey = `${dObj.dateISO}|${el.id}`;
-      const dayOv = hoursState.overrides[ovKey] || {};
-
       if (!dObj.isWorkDay) {
         const badgeStyle = SHIFT_BADGE_STYLES[dObj.statusCode] || { bg: '#1e293b', text: '#94a3b8', border: '#334155' };
         return `
@@ -836,10 +824,6 @@
           </div>
         `;
       }
-
-      const excelShiftOpts = (HorasEPHoursEngine.EXCEL_SHIFT_LIST || []).map((sc) =>
-        `<option value="${escapeHtml(sc)}">${escapeHtml(sc)}</option>`
-      ).join('');
 
       const blocksHtml = dObj.blocks.map((blk) => {
         const bStyle = SHIFT_BADGE_STYLES[blk.code] || SHIFT_BADGE_STYLES.T1;
@@ -1165,8 +1149,8 @@
           <h3 class="text-sm sm:text-base font-extrabold text-white">Níveis de Acesso — 1a (Escalador/Chefia), 2 (Graduados) e 3 (Elementos)</h3>
           <p class="text-xs text-slate-400 mt-0.5">
             ${isAdmin
-              ? '<strong>Nível 1 (Administrador):</strong> acesso total, incluindo Ligação Google Drive e gestão dos níveis 1a, 2 e 3.'
-              : '<strong>Nível 1a (Escalador / Chefia):</strong> acesso a tudo excepto à roda das definições; pode atribuir níveis <strong>1a</strong>, <strong>2</strong> e <strong>3</strong>.'}
+              ? '<strong>Nível 1 (Administrador):</strong> acesso total, incluindo gestão dos níveis 1a, 2 e 3.'
+              : '<strong>Nível 1a (Escalador / Chefia):</strong> acesso total; pode atribuir níveis <strong>1a</strong>, <strong>2</strong> e <strong>3</strong>.'}
           </p>
         </div>
         <div class="space-y-2">
@@ -1195,9 +1179,9 @@
         renderGraduadosView();
         const res = await persistHoursStateAndSync(true);
         if (res && res.remoteSaved) {
-          showToast('☁️ Nível guardado no Drive!');
+          showToast('☁️ Nível guardado na Supabase!');
         } else {
-          showToast(`💾 Guardado localmente (${(res && res.error) || 'Drive pendente'}).`);
+          showToast(`💾 Guardado localmente (${(res && res.error) || 'Supabase pendente'}).`);
         }
       });
     });
@@ -1332,7 +1316,7 @@
     };
 
     if (!email) return showErr('Introduza o seu email.');
-    if (!turnosState) return showErr('Os dados do Drive ainda não foram carregados. Verifique a APP_SECRET ou clique em "Sincronizar".');
+    if (!turnosState) return showErr('Os dados da Supabase ainda não foram carregados. Verifique a ligação ou recarregue a página.');
 
     const el = (turnosState.elements || []).find((e) => String(e.email || '').trim().toLowerCase() === email);
     const guest = !el ? (turnosState.guests || []).find((g) => String(g.email || '').trim().toLowerCase() === email) : null;
@@ -1361,31 +1345,17 @@
   }
 
   document.addEventListener('DOMContentLoaded', async () => {
-    const cfg = HorasEPDriveSync.loadCfg();
-    const urlInp = document.getElementById('cfgExecUrlInput');
-    const secInp = document.getElementById('cfgSecretInput');
-    if (urlInp) urlInp.value = cfg.execUrl;
-    if (secInp) secInp.value = cfg.secret;
-
     const statusBanner = document.getElementById('loginSyncStatusText');
-    if (!cfg.secret) {
-      if (statusBanner) {
-        statusBanner.textContent = turnosState
-          ? '⚠️ Chave secreta (APP_SECRET) não definida. A usar cache local; configure em ⚙️ se precisar sincronizar.'
-          : '⚠️ Chave secreta (APP_SECRET) em falta. Clique em ⚙️ para configurar a ligação ao Apps Script.';
-      }
-      updateSyncStatusIndicator(turnosState ? 'local_only' : 'offline');
-    } else {
-      if (statusBanner) statusBanner.textContent = '⏳ A ler escalas e trocas da Turnos EP no Drive...';
-      const syncRes = await syncAllFromDrive(false);
-      if (statusBanner) {
-        if (syncRes && syncRes.ok && !syncRes.offlineFallback) {
-          statusBanner.textContent = '✅ Dados da Turnos EP sincronizados! Pode iniciar sessão.';
-        } else if (turnosState) {
-          statusBanner.textContent = `⚠️ Ligação ao Drive indisponível (${syncRes.error || 'offline'}). A usar dados em cache.`;
-        } else {
-          statusBanner.textContent = `⚠️ Falha ao ler do Drive: ${syncRes.error || 'verifique a APP_SECRET e o URL /exec'}.`;
-        }
+    if (statusBanner) statusBanner.textContent = '⏳ A ler escalas e trocas da Turnos EP na Supabase...';
+
+    const syncRes = await syncAllFromSupabase(false);
+    if (statusBanner) {
+      if (syncRes && syncRes.ok && !syncRes.offlineFallback) {
+        statusBanner.textContent = '✅ Dados da Turnos EP sincronizados! Pode iniciar sessão.';
+      } else if (turnosState) {
+        statusBanner.textContent = `⚠️ Ligação à Supabase indisponível (${syncRes.error || 'offline'}). A usar dados em cache.`;
+      } else {
+        statusBanner.textContent = `⚠️ Falha ao ler da Supabase: ${syncRes.error || 'verifique a ligação à internet'}.`;
       }
     }
 
@@ -1414,7 +1384,7 @@
     document.getElementById('btnManualSync')?.addEventListener('click', async () => {
       if (!canSyncManual()) return;
       clearTimeout(saveTimer);
-      await syncAllFromDrive(true);
+      await syncAllFromSupabase(true);
       renderAllViews();
     });
 
@@ -1444,35 +1414,6 @@
     });
     document.getElementById('tabBtnRules')?.addEventListener('click', () => {
       activeTab = 'rules';
-      renderAllViews();
-    });
-
-    document.getElementById('btnOpenScriptCfg')?.addEventListener('click', () => {
-      if (!hasDriveConfigAccess()) return;
-      const curCfg = HorasEPDriveSync.loadCfg();
-      if (urlInp) urlInp.value = curCfg.execUrl;
-      if (secInp) secInp.value = curCfg.secret;
-      document.getElementById('scriptCfgModal')?.classList.remove('hidden');
-    });
-    document.getElementById('btnCloseScriptCfg')?.addEventListener('click', () => {
-      document.getElementById('scriptCfgModal')?.classList.add('hidden');
-    });
-    document.getElementById('btnSaveScriptCfg')?.addEventListener('click', async () => {
-      if (!hasDriveConfigAccess()) return;
-      const newUrl = (document.getElementById('cfgExecUrlInput')?.value || '').trim();
-      const newSec = (document.getElementById('cfgSecretInput')?.value || '').trim();
-      if (!newUrl || !newSec) {
-        showToast('Preencha o URL e a APP_SECRET.');
-        return;
-      }
-      HorasEPDriveSync.saveCfg({ execUrl: newUrl, secret: newSec, lastSyncAt: '' });
-      document.getElementById('scriptCfgModal')?.classList.add('hidden');
-      const res = await syncAllFromDrive(true);
-      if (statusBanner) {
-        statusBanner.textContent = (res && res.ok && !res.offlineFallback)
-          ? '✅ Dados da Turnos EP sincronizados! Pode iniciar sessão.'
-          : `⚠️ Aviso Drive: ${(res && res.error) || 'verifique a ligação'}`;
-      }
       renderAllViews();
     });
 

@@ -1,5 +1,5 @@
-/* Service Worker — Horas EP v1.4.7 */
-const CACHE_NAME = 'horas-ep-cache-v1-5-1';
+/* Service Worker — Horas EP v1.4.8 */
+const CACHE_NAME = 'horas-ep-cache-v1-5-2';
 
 const CORE_ASSETS = [
   './',
@@ -18,7 +18,7 @@ const CORE_ASSETS = [
   './js/hours-engine.js?v=1.4.6',
   './js/drive-sync.js?v=1.4.6',
   './js/exports.js?v=1.4.6',
-  './js/app.js?v=1.4.7'
+  './js/app.js?v=1.4.8'
 ];
 
 self.addEventListener('install', (event) => {
