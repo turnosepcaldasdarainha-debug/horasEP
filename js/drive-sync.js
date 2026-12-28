@@ -105,8 +105,8 @@
       resManual,
       resHoursMeta
     ] = await Promise.all([
-      db.from('elements').select('*'),
-      db.from('guests').select('*'),
+      db.from('elements').select('id, name, category, scale_num, scale_name, usual_name, srh, email, level, gender'),
+      db.from('guests').select('id, name, email, notes, level, host_element_id, preferred_element_id, created_by_level'),
       db.from('schedules').select('*'),
       db.from('swap_rules').select('*'),
       db.from('manual_overrides').select('*'),
@@ -127,7 +127,8 @@
       srh: r.srh || '',
       email: r.email || '',
       level: r.level || '3',
-      password: r.password || ''
+      password: '',
+      gender: r.gender || ''
     }));
 
     const guests = (resGuests.data || []).map((g) => ({
@@ -135,7 +136,7 @@
       name: g.name || '',
       email: g.email || '',
       notes: g.notes || '',
-      password: g.password || '',
+      password: '',
       level: g.level || '4',
       hostElementId: g.host_element_id ? Number(g.host_element_id) : null,
       preferredElementId: g.preferred_element_id ? Number(g.preferred_element_id) : null,
@@ -209,6 +210,40 @@
     }
   }
 
+
+  async function rpcLogin(email, password) {
+    if (!db) return { ok: false, error: 'Ligação ao Supabase indisponível.' };
+    try {
+      const { data, error } = await db.rpc('rpc_login', {
+        p_email: String(email || '').trim().toLowerCase(),
+        p_password: String(password || '')
+      });
+      if (error) return { ok: false, error: error.message || 'Erro ao validar credenciais no servidor.' };
+      return data || { ok: false, error: 'Resposta inválida do servidor.' };
+    } catch (e) {
+      return { ok: false, error: 'Falha de rede ao contactar o servidor.' };
+    }
+  }
+
+  let realtimeChannel = null;
+  let realtimeDebounce = null;
+
+  function subscribeRealtime(onRemoteChange) {
+    if (!db || realtimeChannel) return;
+    const trigger = () => {
+      clearTimeout(realtimeDebounce);
+      realtimeDebounce = setTimeout(() => {
+        if (typeof onRemoteChange === 'function') onRemoteChange();
+      }, 600);
+    };
+    realtimeChannel = db.channel('horas-ep-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'swap_rules' }, trigger)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'manual_overrides' }, trigger)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'schedules' }, trigger)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_meta' }, trigger)
+      .subscribe();
+  }
+
   global.HorasEPDriveSync = {
     DEFAULT_APPS_SCRIPT_URL: SUPABASE_URL,
     DEFAULT_SECRET: 'supabase-active',
@@ -218,6 +253,8 @@
     saveLocalHoursState,
     loadCachedTurnosState,
     fetchTurnosAndHoursFromDrive,
-    pushHoursToDrive
+    pushHoursToDrive,
+    rpcLogin,
+    subscribeRealtime
   };
 })(window);

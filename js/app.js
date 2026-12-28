@@ -1,4 +1,4 @@
-/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.4.8) */
+/* Horas EP — Controlador Principal, Permissões (4 Níveis) e Interface (v1.4.9) */
 (function (global) {
   'use strict';
 
@@ -181,11 +181,9 @@
         (e) => String(e.email || '').trim().toLowerCase() === emailLower
       );
       if (el) {
-        if (String(el.password || '').trim() && s.password !== String(el.password)) return false;
         saveSession({
           id: Number(el.id),
           email: String(el.email).trim(),
-          password: String(el.password || ''),
           name: el.name,
           usualName: el.usualName || '',
           scaleNum: el.scaleNum || '',
@@ -200,11 +198,9 @@
         (item) => String(item.email || '').trim().toLowerCase() === emailLower
       );
       if (g) {
-        if (String(g.password || '').trim() && s.password !== String(g.password)) return false;
         saveSession({
           id: Number(g.id),
           email: String(g.email).trim(),
-          password: String(g.password || ''),
           name: g.name,
           usualName: g.usualName || '',
           scaleNum: '',
@@ -1302,7 +1298,7 @@
     else if (activeTab === 'rules') renderRulesView();
   }
 
-  function handleLoginSubmit() {
+  async function handleLoginSubmit() {
     const email = (document.getElementById('loginEmailInput')?.value || '').trim().toLowerCase();
     const pass = document.getElementById('loginPasswordInput')?.value || '';
     const errEl = document.getElementById('loginErrorText');
@@ -1316,29 +1312,44 @@
     };
 
     if (!email) return showErr('Introduza o seu email.');
-    if (!turnosState) return showErr('Os dados da Supabase ainda não foram carregados. Verifique a ligação ou recarregue a página.');
 
-    const el = (turnosState.elements || []).find((e) => String(e.email || '').trim().toLowerCase() === email);
-    const guest = !el ? (turnosState.guests || []).find((g) => String(g.email || '').trim().toLowerCase() === email) : null;
-    const account = el || guest;
+    const loginRes = await HorasEPDriveSync.rpcLogin(email, pass);
+    if (!loginRes || !loginRes.ok) {
+      return showErr((loginRes && loginRes.error) || 'Credenciais inválidas.');
+    }
 
-    if (!account) return showErr('Email não encontrado na Turnos EP.');
-    const storedPass = String(account.password || '');
-    if (storedPass && pass !== storedPass) return showErr('Palavra-passe incorreta.');
+    if (loginRes.needsPasswordSetup) {
+      return showErr('Esta conta ainda não tem palavra-passe definida. Entre primeiro na app Turnos EP para definir a sua palavra-passe.');
+    }
 
-    const roleLevel = resolveUserRoleLevel(account, Boolean(guest));
+    if (!turnosState) {
+      await syncAllFromSupabase(false);
+    }
+
+    const isGuestAcc = Boolean(loginRes.isGuest || loginRes.accountType === 'guest');
+    const el = !isGuestAcc
+      ? ((turnosState && turnosState.elements) || []).find((e) => Number(e.id) === Number(loginRes.id))
+        || ((turnosState && turnosState.elements) || []).find((e) => String(e.email || '').trim().toLowerCase() === email)
+      : null;
+    const guest = isGuestAcc
+      ? ((turnosState && turnosState.guests) || []).find((g) => Number(g.id) === Number(loginRes.id))
+        || ((turnosState && turnosState.guests) || []).find((g) => String(g.email || '').trim().toLowerCase() === email)
+      : null;
+    const account = el || guest || { id: loginRes.id, email: loginRes.email || email, name: email, level: loginRes.level || '3' };
+
+    const roleLevel = resolveUserRoleLevel(account, isGuestAcc);
     saveSession({
-      id: Number(account.id),
-      email: String(account.email).trim(),
-      password: storedPass,
-      name: account.name,
+      id: Number(loginRes.id),
+      email: String(loginRes.email || email).trim(),
+      name: account.name || email,
       usualName: account.usualName || '',
       scaleNum: el ? (el.scaleNum || '') : '',
       srh: el ? (el.srh || '') : '',
       roleLevel,
-      isGuest: Boolean(guest)
+      isGuest: isGuestAcc
     });
 
+    document.getElementById('loginPasswordInput').value = '';
     document.getElementById('loginOverlay')?.classList.add('hidden');
     renderAllViews();
     showToast(`Bem-vindo, ${getDisplayName(account)}!`);
@@ -1364,6 +1375,16 @@
       renderAllViews();
     } else {
       document.getElementById('loginOverlay')?.classList.remove('hidden');
+    }
+
+    if (typeof HorasEPDriveSync.subscribeRealtime === 'function') {
+      HorasEPDriveSync.subscribeRealtime(async () => {
+        if (!currentUser || saveTimer !== null) return;
+        const active = document.activeElement;
+        if (active && (active.tagName === 'INPUT' || active.tagName === 'SELECT' || active.tagName === 'TEXTAREA')) return;
+        await syncAllFromSupabase(false);
+        renderAllViews();
+      });
     }
 
     document.getElementById('loginForm')?.addEventListener('submit', (e) => {
